@@ -145,7 +145,7 @@ data class ChessGameUiState(
     /** The other phone has offered a draw and is waiting for an answer. */
     val incomingDrawOffer: Boolean = false,
     /** Shows the board tilted back in 3D. Off gives the flat, top-down view. */
-    val boardTilt: Boolean = true
+    val boardTilt: Boolean = false
 ) {
     val position get() = game.position
 

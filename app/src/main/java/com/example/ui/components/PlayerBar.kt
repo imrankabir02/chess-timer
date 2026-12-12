@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +59,10 @@ fun PlayerBar(
     lowTime: Boolean = false,
     isComputer: Boolean = false,
     onPause: (() -> Unit)? = null,
+    paused: Boolean = false,
+    thinking: Boolean = false,
+    clockTestTag: String? = null,
+    pauseTestTag: String? = null,
 ) {
     val c = AppTheme.colors
     val reduced = AppTheme.reducedMotion
@@ -65,7 +71,11 @@ fun PlayerBar(
         tween(Motion.duration(Motion.PRESS * 2, reduced)),
         label = "turnOutline",
     )
-    val turnWords = if (isActive) ", to move" else ""
+    val turnWords = when {
+        thinking -> ", thinking"
+        isActive -> ", to move"
+        else -> ""
+    }
     val clockWords = if (clockText != null) ", $clockText left" + if (lowTime) ", low time" else "" else ""
     Surface(
         shape = AppShapes.control,
@@ -94,13 +104,16 @@ fun PlayerBar(
                         Spacer(Modifier.width(Spacing.xs))
                         Icon(Icons.Filled.SmartToy, contentDescription = null, tint = c.muted, modifier = Modifier.size(16.dp))
                     }
-                    if (isActive) {
-                        Spacer(Modifier.width(Spacing.s))
-                        Text("to move", style = AppTheme.type.caption, color = c.blueText, maxLines = 1)
+                    // One short status word at a time, so the name keeps its room on a small phone.
+                    val status = when {
+                        lowTime -> "low time" to c.danger
+                        thinking -> "thinking" to c.muted
+                        isActive -> "to move" to c.blueText
+                        else -> null
                     }
-                    if (lowTime) {
+                    if (status != null) {
                         Spacer(Modifier.width(Spacing.s))
-                        Text("low time", style = AppTheme.type.caption, color = c.danger, maxLines = 1)
+                        Text(status.first, style = AppTheme.type.caption, color = status.second, maxLines = 1)
                     }
                 }
                 CapturedRow(captured, pieceColor, materialLead)
@@ -115,10 +128,16 @@ fun PlayerBar(
                         else -> c.muted
                     },
                     maxLines = 1,
+                    modifier = if (clockTestTag != null) Modifier.testTag(clockTestTag) else Modifier,
                 )
             }
             if (onPause != null) {
-                IconAction(Icons.Filled.Pause, contentDescription = "Pause", onClick = onPause)
+                IconAction(
+                    if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    contentDescription = if (paused) "Resume clock" else "Pause clock",
+                    onClick = onPause,
+                    modifier = if (pauseTestTag != null) Modifier.testTag(pauseTestTag) else Modifier,
+                )
             }
         }
     }

@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.chess.PieceColor
+import com.example.data.SavedChessGame
 import com.example.ludo.LudoColor
 import com.example.ui.components.BoardSwatch
 import com.example.ui.components.IconAction
@@ -44,6 +46,20 @@ import com.example.ui.theme.Spacing
 
 /** A game that can be picked up where it stopped. Home shows the Continue card only when one exists. */
 data class ContinueGame(val title: String, val detail: String)
+
+/** The Continue card's words for a saved chess game, such as "Move 14 · Black to move". */
+fun SavedChessGame.summary(): ContinueGame {
+    val title = if (setup.vsComputer) "Chess vs computer (${setup.difficulty.label})" else "Chess, two players"
+    val moveNumber = sanMoves.size / 2 + 1
+    val turn = when {
+        setup.vsComputer && sideToMove == setup.humanColor -> "your move"
+        setup.vsComputer -> "computer to move"
+        sideToMove == PieceColor.WHITE -> "White to move"
+        else -> "Black to move"
+    }
+    val clock = if (timeControl.isUnlimited) "" else " · ${timeControl.label}"
+    return ContinueGame(title, "Move $moveNumber · $turn$clock")
+}
 
 /**
  * Landing screen in the "Calm tabletop" style: a quiet header, an optional Continue card as the one
