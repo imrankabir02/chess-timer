@@ -196,6 +196,9 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         if (current.isOver || current.pendingPromotion != null || current.isPaused) return
         // The board belongs to the computer while it is on move.
         if (current.isComputerTurn) return
+        // In a two-phone game, the other player's pieces move only from their own phone, and
+        // nothing moves until both phones are connected.
+        if (current.isNearbyGame && !current.boardEnabled) return
         if (!Square.isValid(square)) return
 
         if (current.selectedSquare == square) {
