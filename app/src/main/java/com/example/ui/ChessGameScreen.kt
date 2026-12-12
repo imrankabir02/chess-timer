@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -132,74 +133,88 @@ fun ChessGameScreen(
     val bottomColor = topColor.opposite
     val farPanelFacesAway = !state.autoFlip && !state.vsComputer
 
-    Column(
+    // The top bar stays at the top and the controls at the bottom; the board and its two player
+    // bars sit in the middle of the space between them. On a screen too short to fit everything
+    // the spacers shrink to nothing and the whole column scrolls, as before.
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(GeometricDarkBackground)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp)
     ) {
-        GameTopBar(
-            state = state,
-            onExit = onExit,
-            onToggleSound = { viewModel.toggleSound() },
-            onNewGame = { showNewGame = true }
-        )
-
-        PlayerBar(
-            color = topColor,
-            state = state,
-            rotated = farPanelFacesAway,
-            modifier = Modifier.testTag("player_bar_top")
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        ChessBoard(
-            position = state.position,
+        val screenHeight = maxHeight
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f),
-            flipped = state.boardFlipped,
-            selectedSquare = state.selectedSquare,
-            legalTargets = state.legalTargets,
-            lastMove = state.game.lastMove,
-            checkSquare = if (state.game.isCheck) {
-                state.position.kingSquare(state.sideToMove)
-            } else {
-                Square.NONE
-            },
-            enabled = state.boardEnabled,
-            onSquareClick = { viewModel.onSquareTapped(it) }
-        )
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = screenHeight)
+                .padding(horizontal = 10.dp)
+        ) {
+            GameTopBar(
+                state = state,
+                onExit = onExit,
+                onToggleSound = { viewModel.toggleSound() },
+                onNewGame = { showNewGame = true }
+            )
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.weight(1f))
 
-        MoveTicker(
-            state = state,
-            onDismissNotice = { viewModel.dismissNotice() },
-            modifier = Modifier.fillMaxWidth()
-        )
+            PlayerBar(
+                color = topColor,
+                state = state,
+                rotated = farPanelFacesAway,
+                modifier = Modifier.testTag("player_bar_top")
+            )
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-        PlayerBar(
-            color = bottomColor,
-            state = state,
-            rotated = false,
-            modifier = Modifier.testTag("player_bar_bottom")
-        )
+            ChessBoard(
+                position = state.position,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                flipped = state.boardFlipped,
+                selectedSquare = state.selectedSquare,
+                legalTargets = state.legalTargets,
+                lastMove = state.game.lastMove,
+                checkSquare = if (state.game.isCheck) {
+                    state.position.kingSquare(state.sideToMove)
+                } else {
+                    Square.NONE
+                },
+                enabled = state.boardEnabled,
+                onSquareClick = { viewModel.onSquareTapped(it) }
+            )
 
-        GameControlBar(
-            state = state,
-            onUndo = { viewModel.undo() },
-            onToggleClock = { viewModel.toggleClock() },
-            onFlip = { viewModel.flipBoard() },
-            onOfferDraw = { showDrawConfirm = true },
-            onResign = { showResignConfirm = true }
-        )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            MoveTicker(
+                state = state,
+                onDismissNotice = { viewModel.dismissNotice() },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            PlayerBar(
+                color = bottomColor,
+                state = state,
+                rotated = false,
+                modifier = Modifier.testTag("player_bar_bottom")
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            GameControlBar(
+                state = state,
+                onUndo = { viewModel.undo() },
+                onToggleClock = { viewModel.toggleClock() },
+                onFlip = { viewModel.flipBoard() },
+                onOfferDraw = { showDrawConfirm = true },
+                onResign = { showResignConfirm = true }
+            )
+        }
     }
 
     state.pendingPromotion?.let { pending ->
