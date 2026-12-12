@@ -164,12 +164,16 @@ class ChessScreenTest {
     private fun Caption(text: String) = Text(text, style = AppTheme.type.caption, color = AppTheme.colors.muted)
 
     @Composable
-    private fun Sheet(title: String, body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    private fun Sheet(
+        title: String,
+        titleTag: String? = null,
+        body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+    ) {
         androidx.compose.material3.Surface(
             color = AppTheme.colors.surface,
             shape = com.example.ui.theme.AppShapes.sheet,
             modifier = Modifier.fillMaxWidth(),
-        ) { Box(Modifier.padding(top = Spacing.l)) { SheetBody(title, content = body) } }
+        ) { Box(Modifier.padding(top = Spacing.l)) { SheetBody(title, titleTestTag = titleTag, content = body) } }
     }
 
     private val timeControls = listOf(
@@ -201,17 +205,17 @@ class ChessScreenTest {
     @Composable
     private fun LobbyGallery() {
         Caption("Host, waiting")
-        Sheet("Waiting for a friend") { NearbyLobbyContent(NearbySession(NearbyRole.HOST), {}, {}, {}) }
+        Sheet("Waiting for a friend", "nearby_title") { NearbyLobbyContent(NearbySession(NearbyRole.HOST), {}, {}, {}) }
         Caption("Guest, a game found")
-        Sheet("Games nearby") {
+        Sheet("Games nearby", "nearby_title") {
             NearbyLobbyContent(NearbySession(NearbyRole.GUEST, peers = listOf(NearbyPeer("1", "Pixel 8"))), {}, {}, {})
         }
         Caption("Connecting, check the code")
-        Sheet("Connecting to Pixel 8") {
+        Sheet("Connecting to Pixel 8", "nearby_title") {
             NearbyLobbyContent(NearbySession(NearbyRole.GUEST, NearbyPhase.CONNECTING, opponentName = "Pixel 8", authDigits = "4821"), {}, {}, {})
         }
         Caption("Lost")
-        Sheet("Not connected") {
+        Sheet("Not connected", "nearby_title") {
             NearbyLobbyContent(
                 NearbySession(NearbyRole.GUEST, NearbyPhase.DISCONNECTED, message = "The other phone went out of range."),
                 {}, {}, {},
@@ -227,8 +231,11 @@ class ChessScreenTest {
         DialogPanel { GameOverContent(draw.game.result ?: GameResult.draw(GameEndReason.DRAW_AGREED), draw, {}, {}, {}) }
     }
 
+    @Config(qualifiers = "w412dp-h2400dp-xxhdpi")
     @Test fun sheetsDark() = capturePanels("chess_sheets_dark", true) { SheetsGallery() }
+    @Config(qualifiers = "w412dp-h2400dp-xxhdpi")
     @Test fun sheetsLight() = capturePanels("chess_sheets_light", false) { SheetsGallery() }
+    @Config(qualifiers = "w412dp-h2400dp-xxhdpi")
     @Test fun lobbyDark() = capturePanels("chess_lobby_dark", true) { LobbyGallery() }
     @Test fun gameOverDark() = capturePanels("chess_game_over_dark", true) { GameOverGallery() }
     @Test fun gameOverLight() = capturePanels("chess_game_over_light", false) { GameOverGallery() }

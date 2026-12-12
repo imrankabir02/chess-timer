@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.example.ui.theme.AppShapes
@@ -30,6 +31,7 @@ fun AppBottomSheet(
     title: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    titleTestTag: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = AppTheme.colors
@@ -42,7 +44,7 @@ fun AppBottomSheet(
         scrimColor = c.scrim,
         modifier = modifier,
     ) {
-        SheetBody(title = title, content = content)
+        SheetBody(title = title, titleTestTag = titleTestTag, content = content)
     }
 }
 
@@ -51,6 +53,7 @@ fun AppBottomSheet(
 fun SheetBody(
     title: String,
     modifier: Modifier = Modifier,
+    titleTestTag: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
@@ -62,7 +65,14 @@ fun SheetBody(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        Text(title, style = AppTheme.type.title, color = AppTheme.colors.text, modifier = Modifier.semantics { heading() })
+        Text(
+            title,
+            style = AppTheme.type.title,
+            color = AppTheme.colors.text,
+            modifier = Modifier
+                .semantics { heading() }
+                .then(if (titleTestTag != null) Modifier.testTag(titleTestTag) else Modifier),
+        )
         content()
     }
 }

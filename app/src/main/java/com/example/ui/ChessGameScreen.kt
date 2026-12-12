@@ -285,7 +285,11 @@ fun ChessGameScreen(
 
     val nearby = state.nearby
     if (nearby != null && !nearby.inGame) {
-        AppBottomSheet(title = nearbyTitle(nearby), onDismiss = { viewModel.leaveNearby() }) {
+        AppBottomSheet(
+            title = nearbyTitle(nearby),
+            onDismiss = { viewModel.leaveNearby() },
+            titleTestTag = "nearby_title",
+        ) {
             NearbyLobbyContent(
                 session = nearby,
                 onConnect = { viewModel.connectTo(it) },
@@ -801,15 +805,6 @@ fun ColumnScope.NearbyLobbyContent(
     onCancel: () -> Unit,
 ) {
     val c = AppTheme.colors
-    // The title of the sheet carries "nearby_title" in tests; it is set by the sheet, so the same
-    // words are repeated here as a tagged, visually quiet line for TalkBack and tests.
-    Text(
-        nearbyTitle(session),
-        style = AppTheme.type.caption,
-        color = c.muted,
-        modifier = Modifier.testTag("nearby_title"),
-    )
-
     val step = when {
         session.phase == NearbyPhase.CONNECTING || session.phase == NearbyPhase.CONNECTED -> 3
         session.role == NearbyRole.GUEST && session.peers.isNotEmpty() -> 2
