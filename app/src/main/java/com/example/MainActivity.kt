@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import com.example.ui.ChessClockScreen
 import com.example.ui.ChessGameScreen
 import com.example.ui.HomeScreen
 import com.example.ui.LudoGameScreen
+import com.example.ui.theme.AppTheme
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.ChessGameViewModel
 import com.example.viewmodel.ChessTimerViewModel
@@ -36,7 +38,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = screen != AppScreen.HOME) { screen = AppScreen.HOME }
 
         when (screen) {
-          AppScreen.HOME -> HomeScreen(
+          // Home is on the new Calm tabletop theme; the other screens move over one at a time.
+          AppScreen.HOME -> AppTheme(darkTheme = isSystemInDarkTheme()) { HomeScreen(
               onPlayChess = {
                 chessOnTwoPhones = false
                 screen = AppScreen.PLAY
@@ -48,7 +51,7 @@ class MainActivity : ComponentActivity() {
               onOpenClock = { screen = AppScreen.CLOCK },
               onPlayLudo = { screen = AppScreen.LUDO },
               modifier = Modifier.fillMaxSize()
-          )
+          ) }
 
           AppScreen.PLAY -> {
             val gameViewModel: ChessGameViewModel = viewModel()
