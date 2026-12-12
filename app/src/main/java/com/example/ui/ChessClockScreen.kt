@@ -1,22 +1,21 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassBottom
@@ -43,7 +41,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
@@ -59,9 +59,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,10 +71,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -85,13 +90,15 @@ import com.example.model.ChessTimerState
 import com.example.model.GameStatus
 import com.example.model.Player
 import com.example.model.TimingStyle
-import com.example.ui.theme.GeometricActiveCyan
-import com.example.ui.theme.GeometricActiveOnCyan
-import com.example.ui.theme.GeometricDarkBackground
-import com.example.ui.theme.GeometricInactivePlayer
-import com.example.ui.theme.GeometricSurfaceDark
+import com.example.ui.design.Depth
+import com.example.ui.design.DepthBackground
+import com.example.ui.design.DepthButton
+import com.example.ui.design.DepthIconButton
+import com.example.ui.design.depthSlab
 import com.example.viewmodel.ChessTimerViewModel
+import java.util.Locale
 
+/** The physical clock: two big tap pads facing each other, with the controls between them. */
 @Composable
 fun ChessClockScreen(
     viewModel: ChessTimerViewModel,
@@ -104,17 +111,27 @@ fun ChessClockScreen(
 
     var showCustomConfig by remember { mutableStateOf(false) }
     var showPresetsOverview by remember { mutableStateOf(false) }
+    // Anything that would throw away a game in progress waits here for a yes.
+    var pendingWipe by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val gameInProgress = state.gameStatus == GameStatus.RUNNING || state.gameStatus == GameStatus.PAUSED
+    fun guarded(action: () -> Unit) {
+        if (gameInProgress) pendingWipe = action else action()
+    }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(GeometricDarkBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            
-            // --- TOP PLAYER (PLAYER A) - Rotated 180 ---
+    // The clock is useless if the screen sleeps between moves.
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
+    DepthBackground(modifier = modifier.fillMaxSize(), animated = false) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
             val isPlayerAActive = state.activePlayer == Player.PLAYER_A
             PlayerClockSegment(
                 playerName = "Player One",
@@ -134,13 +151,12 @@ fun ChessClockScreen(
                     .testTag("player_a_box")
             )
 
-            // --- REGULATION CONTROL BAR (MIDDLE) ---
             MiddleControlBar(
                 state = state,
                 onExit = onExit,
                 onPause = { viewModel.pauseGame() },
                 onResume = { viewModel.resumeGame() },
-                onReset = { viewModel.resetGame() },
+                onReset = { guarded { viewModel.resetGame() } },
                 onToggleSound = { viewModel.toggleSound() },
                 onToggleVibration = { viewModel.toggleVibration() },
                 onOpenSavedPresets = { showPresetsOverview = true },
@@ -148,11 +164,20 @@ fun ChessClockScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(84.dp)
-                    .background(GeometricDarkBackground)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 10.dp)
             )
 
-            // --- BOTTOM PLAYER (PLAYER B) - Standard Orientation ---
+            // Presets sit in their own band between the controls and the bottom pad, never on top of
+            // a pad, and only before a game starts, so a stray tap cannot wipe a game in progress.
+            if (state.gameStatus == GameStatus.SETUP || state.gameStatus == GameStatus.READY) {
+                QuickPresetsOverlay(
+                    presets = presets,
+                    activePresetId = activePresetId,
+                    onSelect = { viewModel.selectPreset(it) },
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+
             val isPlayerBActive = state.activePlayer == Player.PLAYER_B
             PlayerClockSegment(
                 playerName = "Player Two",
@@ -172,49 +197,71 @@ fun ChessClockScreen(
                     .testTag("player_b_box")
             )
         }
+    }
 
-        // --- QUICK TIME SETTER FLOATING OVERLAY ---
-        // Displayed only when setting up or paused to let players configure on the fly
-        if (state.gameStatus == GameStatus.SETUP || state.gameStatus == GameStatus.READY || state.gameStatus == GameStatus.PAUSED) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp)
-            ) {
-                QuickPresetsOverlay(
-                    presets = presets,
-                    activePresetId = activePresetId,
-                    onSelect = { viewModel.selectPreset(it) }
-                )
+    if (showCustomConfig) {
+        CustomClockBuilderDialog(
+            onDismiss = { showCustomConfig = false },
+            onSave = { name, totalMs, timingType, incSec, dSec ->
+                showCustomConfig = false
+                guarded { viewModel.createAndSelectCustomPreset(name, totalMs, timingType, incSec, dSec) }
             }
-        }
+        )
+    }
 
-        // --- DRAWERS / DIALOGS ---
-        if (showCustomConfig) {
-            CustomClockBuilderDialog(
-                onDismiss = { showCustomConfig = false },
-                onSave = { name, totalMs, timingType, incSec, dSec ->
-                    viewModel.createAndSelectCustomPreset(name, totalMs, timingType, incSec, dSec)
-                    showCustomConfig = false
+    if (showPresetsOverview) {
+        PresetsOverviewDialog(
+            presets = presets,
+            activePresetId = activePresetId,
+            onDismiss = { showPresetsOverview = false },
+            onSelectPreset = {
+                showPresetsOverview = false
+                guarded { viewModel.selectPreset(it) }
+            },
+            onDelete = { viewModel.deletePreset(it) }
+        )
+    }
+
+    pendingWipe?.let { action ->
+        Dialog(onDismissRequest = { pendingWipe = null }) {
+            DialogCard {
+                Text(
+                    text = "End this game?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Both clocks go back to the start and the move counts are cleared.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Depth.TextMid
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    QuietAction(label = "Keep playing", onClick = { pendingWipe = null })
+                    Spacer(modifier = Modifier.width(8.dp))
+                    PrimaryKey(
+                        label = "End game",
+                        color = Depth.CoralDeep,
+                        onClick = {
+                            pendingWipe = null
+                            action()
+                        },
+                        testTag = "confirm_reset_button"
+                    )
                 }
-            )
-        }
-
-        if (showPresetsOverview) {
-            PresetsOverviewDialog(
-                presets = presets,
-                activePresetId = activePresetId,
-                onDismiss = { showPresetsOverview = false },
-                onSelectPreset = {
-                    viewModel.selectPreset(it)
-                    showPresetsOverview = false
-                },
-                onDelete = { viewModel.deletePreset(it) }
-            )
+            }
         }
     }
 }
 
+/**
+ * One player's tap pad: a huge raised slab that glows cyan while that player's clock runs and
+ * sinks a little under the finger. No looping animation lives here, so it stays cheap to draw.
+ */
 @Composable
 fun PlayerClockSegment(
     playerName: String,
@@ -230,77 +277,85 @@ fun PlayerClockSegment(
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Dynamic styling using colors aligned with "Geometric Balance"
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isActive) GeometricActiveCyan else GeometricInactivePlayer,
+    val lowTime = timeMs < 10_000L
+    val flagged = gameStatus == GameStatus.FLAG_FALL && timeMs <= 0
+    val faceColor by animateColorAsState(
+        targetValue = when {
+            flagged -> Depth.CoralDeep
+            isActive && lowTime -> Depth.Coral
+            isActive -> Depth.Cyan
+            else -> Depth.Slab
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "BgAnimation"
+        label = "padFace"
     )
-
     val contentColor by animateColorAsState(
-        targetValue = if (isActive) GeometricActiveOnCyan else Color.White,
+        targetValue = if (isActive) Depth.Ink else Depth.TextHigh,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "TextColorAnimation"
+        label = "padText"
     )
+    val labelColor = if (isActive) contentColor.copy(alpha = 0.65f) else Depth.TextLow
 
-    val labelColor = if (isActive) contentColor.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.5f)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) 1f else 0f, tween(90), label = "padPress")
+
     val cornerShape = if (isRotated) {
-        RoundedCornerShape(bottomStart = 38.dp, bottomEnd = 38.dp)
+        RoundedCornerShape(bottomStart = 40.dp, bottomEnd = 40.dp, topStart = 18.dp, topEnd = 18.dp)
     } else {
-        RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp)
+        RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
     }
+    val glow = if (isActive) faceColor else Color.Black
 
     Box(
         modifier = modifier
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .graphicsLayer {
+                val s = 1f - 0.02f * press
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(if (isActive) 28.dp else 10.dp, cornerShape, ambientColor = glow, spotColor = glow)
             .clip(cornerShape)
-            .background(backgroundColor)
-            .clickable { onTap() }
+            .background(
+                Brush.verticalGradient(
+                    listOf(lerp(faceColor, Color.White, 0.22f), faceColor, lerp(faceColor, Color.Black, 0.28f))
+                )
+            )
+            .border(1.dp, Depth.Rim, cornerShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "End my turn",
+                onClick = onTap
+            )
     ) {
         val contents = @Composable {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Active top-strip indicator
-                if (isActive) {
-                    Box(
-                        modifier = Modifier
-                            .width(80.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(contentColor.copy(alpha = 0.3f))
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                // Player name and move indicator
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = playerName.uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 2.4.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Italic
+                            fontWeight = FontWeight.Bold
                         ),
                         color = labelColor
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .background(
-                                color = contentColor.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(4.dp)
-                            )
+                            .background(contentColor.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "M$moveCount",
+                            text = "Moves $moveCount",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
@@ -311,67 +366,34 @@ fun PlayerClockSegment(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Time Counter Display
+                // The time is carved into the pad: a soft highlight underneath reads as depth.
                 val formattedTime = formatChessClockTime(timeMs)
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    if (timeMs >= 10_000L) {
-                        val parts = formattedTime.split(":")
-                        if (parts.size == 2) {
-                            Text(
-                                text = parts[0],
-                                fontSize = 80.sp,
-                                fontWeight = FontWeight.Light,
-                                fontFamily = FontFamily.SansSerif,
-                                color = contentColor,
-                                letterSpacing = (-2).sp
-                            )
-                            Text(
-                                text = ":",
-                                fontSize = 48.sp,
-                                fontWeight = FontWeight.Thin,
-                                color = contentColor.copy(alpha = 0.4f),
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            Text(
-                                text = parts[1],
-                                fontSize = 80.sp,
-                                fontWeight = FontWeight.Light,
-                                fontFamily = FontFamily.SansSerif,
-                                color = contentColor,
-                                letterSpacing = (-2).sp
-                            )
-                        } else {
-                            Text(
-                                text = formattedTime,
-                                fontSize = 80.sp,
-                                fontWeight = FontWeight.Light,
-                                fontFamily = FontFamily.SansSerif,
-                                color = contentColor
-                            )
-                        }
-                    } else {
-                        // For under 10 seconds, render with intense red alerting contrast when inactive
-                        // and show beautiful digital millisecond/subsecond precision!
-                        val tensionColor = if (isActive) contentColor else Color(0xFFFF5252)
-                        Text(
-                            text = formattedTime,
-                            fontSize = 86.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = tensionColor,
-                            letterSpacing = (-1).sp
-                        )
-                    }
+                val size = when {
+                    formattedTime.length > 5 -> 62.sp
+                    lowTime -> 88.sp
+                    else -> 84.sp
                 }
+                Text(
+                    text = formattedTime,
+                    fontSize = size,
+                    fontWeight = if (lowTime) FontWeight.Bold else FontWeight.Light,
+                    fontFamily = if (lowTime) FontFamily.Monospace else FontFamily.SansSerif,
+                    color = if (!isActive && lowTime) Depth.Coral else contentColor,
+                    letterSpacing = (-2).sp,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = if (isActive) Color.White.copy(alpha = 0.5f) else Color.Black.copy(alpha = 0.6f),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 4f),
+                            blurRadius = 8f
+                        )
+                    )
+                )
 
-                // Inline Timing Modifiers (Increment or delay overlay)
                 if (timingStyle != TimingStyle.NONE) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
                             .background(
@@ -381,14 +403,11 @@ fun PlayerClockSegment(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         val text = when (timingStyle) {
-                            TimingStyle.INCREMENT -> "+ ${incrementSeconds}s INC"
-                            TimingStyle.DELAY -> {
-                                if (isActive && delayBufferMs > 0) {
-                                    val ds = (delayBufferMs / 1000f)
-                                    "DELAY: %.1f".format(ds)
-                                } else {
-                                    "DELAY: ${delaySeconds}s"
-                                }
+                            TimingStyle.INCREMENT -> "+${incrementSeconds}s per move"
+                            TimingStyle.DELAY -> if (isActive && delayBufferMs > 0) {
+                                "Delay " + String.format(Locale.US, "%.1f", delayBufferMs / 1000f)
+                            } else {
+                                "Delay ${delaySeconds}s"
                             }
                             else -> ""
                         }
@@ -404,18 +423,27 @@ fun PlayerClockSegment(
                     }
                 }
 
-                // Show flag state if time runs out
-                if (gameStatus == GameStatus.FLAG_FALL && timeMs <= 0) {
+                if (gameStatus == GameStatus.READY || gameStatus == GameStatus.SETUP) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Tap here to start your opponent's clock",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Depth.TextLow,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (flagged) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
-                            .background(Color(0xFFD32F2F), shape = RoundedCornerShape(6.dp))
+                            .background(Depth.Ink.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "FLAG FELL 🏳️",
+                            text = "TIME IS UP",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color.White,
+                                color = Depth.TextHigh,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 1.2.sp
                             )
@@ -452,114 +480,95 @@ fun MiddleControlBar(
     onOpenCustomSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val keySize = 40.dp
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left Side: Sound and Vibration controls
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            DepthIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back to modes",
                 onClick = onExit,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GeometricSurfaceDark)
-                    .testTag("exit_clock_button"),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFD0BCFF))
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to modes"
-                )
-            }
-
-            IconButton(
+                size = keySize,
+                tint = Depth.Violet,
+                testTag = "exit_clock_button"
+            )
+            DepthIconButton(
+                icon = if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeMute,
+                contentDescription = if (state.soundEnabled) "Turn sound off" else "Turn sound on",
                 onClick = onToggleSound,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GeometricSurfaceDark)
-                    .testTag("sound_toggle_button"),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFD0BCFF))
-            ) {
-                Icon(
-                    imageVector = if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeMute,
-                    contentDescription = "Toggle Audio FX"
-                )
-            }
-
-            IconButton(
-                onClick = onOpenSavedPresets,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GeometricSurfaceDark)
-                    .testTag("history_presets_button"),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFD0BCFF))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.History,
-                    contentDescription = "Presets & History"
-                )
-            }
-        }
-
-        // Center Action Circle Pill
-        val isRunning = state.gameStatus == GameStatus.RUNNING
-        IconButton(
-            onClick = {
-                if (isRunning) onPause() else onResume()
-            },
-            modifier = Modifier
-                .size(62.dp)
-                .clip(CircleShape)
-                .background(Color(0xFFD0BCFF))
-                .testTag("play_pause_button"),
-            colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFF381E72))
-        ) {
-            Icon(
-                imageVector = if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isRunning) "Pause Match" else "Resume/Start Match",
-                modifier = Modifier.size(32.dp)
+                size = keySize,
+                tint = if (state.soundEnabled) Depth.Violet else Depth.TextLow,
+                testTag = "sound_toggle_button"
+            )
+            DepthIconButton(
+                icon = Icons.Default.Vibration,
+                contentDescription = if (state.vibrationEnabled) "Turn vibration off" else "Turn vibration on",
+                onClick = onToggleVibration,
+                size = keySize,
+                tint = if (state.vibrationEnabled) Depth.Violet else Depth.TextLow,
+                testTag = "vibration_toggle_button"
             )
         }
 
-        // Right Side: Reset and Custom settings Launcher
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconButton(
-                onClick = onReset,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GeometricSurfaceDark)
-                    .testTag("reset_clock_button"),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFD0BCFF))
-            ) {
+        val isRunning = state.gameStatus == GameStatus.RUNNING
+        val canToggle = isRunning || state.gameStatus == GameStatus.PAUSED
+        DepthButton(
+            onClick = { if (isRunning) onPause() else onResume() },
+            enabled = canToggle,
+            modifier = Modifier.size(width = 62.dp, height = 68.dp),
+            color = if (isRunning) Depth.VioletDeep else Depth.CyanDeep,
+            shape = CircleShape,
+            depth = 6.dp,
+            contentPadding = PaddingValues(0.dp),
+            testTag = "play_pause_button"
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "Reset Clock"
+                    imageVector = if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = when {
+                        isRunning -> "Pause"
+                        canToggle -> "Resume"
+                        else -> "Tap a clock to start"
+                    },
+                    tint = Depth.TextHigh,
+                    modifier = Modifier.size(30.dp)
                 )
             }
+        }
 
-            IconButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            DepthIconButton(
+                icon = Icons.Default.Refresh,
+                contentDescription = "Reset clock",
+                onClick = onReset,
+                size = keySize,
+                tint = Depth.Violet,
+                testTag = "reset_clock_button"
+            )
+            DepthIconButton(
+                icon = Icons.Default.History,
+                contentDescription = "Saved presets",
+                onClick = onOpenSavedPresets,
+                size = keySize,
+                tint = Depth.Violet,
+                testTag = "history_presets_button"
+            )
+            DepthIconButton(
+                icon = Icons.Default.Settings,
+                contentDescription = "Make a custom time control",
                 onClick = onOpenCustomSetup,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GeometricSurfaceDark)
-                    .testTag("settings_clock_button"),
-                colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFD0BCFF))
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Configure Time limits"
-                )
-            }
+                size = keySize,
+                tint = Depth.Violet,
+                testTag = "settings_clock_button"
+            )
         }
     }
 }
 
+/** A row of 3D keys for the most-used presets. */
 @Composable
 fun QuickPresetsOverlay(
     presets: List<TimePreset>,
@@ -567,43 +576,31 @@ fun QuickPresetsOverlay(
     onSelect: (TimePreset) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = Color(0xFF121212).copy(alpha = 0.55f),
-        shape = RoundedCornerShape(32.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-        shadowElevation = 8.dp,
+    LazyRow(
         modifier = modifier
-            .padding(horizontal = 16.dp)
-            .height(58.dp)
+            .fillMaxWidth()
+            .height(54.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        LazyRow(
-            modifier = Modifier
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items(presets.take(6)) { preset ->
-                val isSelected = preset.id == activePresetId
-                val btnBg = if (isSelected) Color(0xFFD0BCFF) else Color.Transparent
-                val btnColor = if (isSelected) Color(0xFF381E72) else Color.White.copy(alpha = 0.85f)
-                
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(btnBg)
-                        .clickable { onSelect(preset) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = preset.name,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.SansSerif
-                        ),
-                        color = btnColor
-                    )
-                }
+        items(presets.take(6)) { preset ->
+            val isSelected = preset.id == activePresetId
+            DepthButton(
+                onClick = { onSelect(preset) },
+                color = if (isSelected) Depth.CyanDeep else Depth.SlabHigh,
+                shape = RoundedCornerShape(14.dp),
+                depth = 4.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = preset.name,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    ),
+                    color = Depth.TextHigh
+                )
             }
         }
     }
@@ -626,11 +623,11 @@ fun CustomClockBuilderDialog(
     Dialog(onDismissRequest = onDismiss) {
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = GeometricSurfaceDark,
+                containerColor = Depth.Slab,
                 contentColor = Color.White
             ),
             shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 16.dp)
@@ -641,7 +638,7 @@ fun CustomClockBuilderDialog(
                     .verticalScroll(scrollState)
             ) {
                 Text(
-                    text = "Time Setup",
+                    text = "Custom time control",
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp
@@ -665,7 +662,7 @@ fun CustomClockBuilderDialog(
                         Icon(
                             imageVector = Icons.Default.Remove,
                             contentDescription = "Decrease minutes",
-                            tint = Color(0xFFD0BCFF)
+                            tint = Depth.Violet
                         )
                     }
                     Slider(
@@ -673,8 +670,8 @@ fun CustomClockBuilderDialog(
                         onValueChange = { minutes = it },
                         valueRange = 0f..180f,
                         colors = SliderDefaults.colors(
-                            activeTrackColor = Color(0xFFD0BCFF),
-                            thumbColor = Color(0xFFD0BCFF)
+                            activeTrackColor = Depth.Violet,
+                            thumbColor = Depth.Violet
                         ),
                         modifier = Modifier.weight(1f).testTag("minutes_slider")
                     )
@@ -685,7 +682,7 @@ fun CustomClockBuilderDialog(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Increase minutes",
-                            tint = Color(0xFFD0BCFF)
+                            tint = Depth.Violet
                         )
                     }
                 }
@@ -706,7 +703,7 @@ fun CustomClockBuilderDialog(
                         Icon(
                             imageVector = Icons.Default.Remove,
                             contentDescription = "Decrease seconds",
-                            tint = Color(0xFFD0BCFF)
+                            tint = Depth.Violet
                         )
                     }
                     Slider(
@@ -714,8 +711,8 @@ fun CustomClockBuilderDialog(
                         onValueChange = { seconds = it },
                         valueRange = 0f..59f,
                         colors = SliderDefaults.colors(
-                            activeTrackColor = Color(0xFFD0BCFF),
-                            thumbColor = Color(0xFFD0BCFF)
+                            activeTrackColor = Depth.Violet,
+                            thumbColor = Depth.Violet
                         ),
                         modifier = Modifier.weight(1f).testTag("seconds_slider")
                     )
@@ -726,7 +723,7 @@ fun CustomClockBuilderDialog(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Increase seconds",
-                            tint = Color(0xFFD0BCFF)
+                            tint = Depth.Violet
                         )
                     }
                 }
@@ -735,7 +732,7 @@ fun CustomClockBuilderDialog(
 
                 // Timer Delay Mode Switcher
                 Text(
-                    text = "Delay / Increment Style",
+                    text = "Extra time per move",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
@@ -750,13 +747,13 @@ fun CustomClockBuilderDialog(
                     val styles = listOf(
                         Triple(TimingStyle.NONE, "None", Icons.Default.HourglassBottom),
                         Triple(TimingStyle.INCREMENT, "Fischer", Icons.Default.Add),
-                        Triple(TimingStyle.DELAY, "Simple Delay", Icons.Default.HourglassTop)
+                        Triple(TimingStyle.DELAY, "Delay", Icons.Default.HourglassTop)
                     )
 
                     styles.forEach { (style, label, icon) ->
                         val isSelected = timingMode == style
-                        val borderCol = if (isSelected) Color(0xFFD0BCFF) else Color.White.copy(alpha = 0.15f)
-                        val bgCol = if (isSelected) Color(0xFFD0BCFF).copy(alpha = 0.15f) else Color.Transparent
+                        val borderCol = if (isSelected) Depth.Violet else Color.White.copy(alpha = 0.15f)
+                        val bgCol = if (isSelected) Depth.Violet.copy(alpha = 0.15f) else Color.Transparent
 
                         Box(
                             modifier = Modifier
@@ -775,7 +772,7 @@ fun CustomClockBuilderDialog(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = label,
-                                    tint = if (isSelected) Color(0xFFD0BCFF) else Color.White.copy(alpha = 0.7f),
+                                    tint = if (isSelected) Depth.Violet else Color.White.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -783,7 +780,7 @@ fun CustomClockBuilderDialog(
                                     text = label,
                                     fontSize = 11.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Color(0xFFD0BCFF) else Color.White.copy(alpha = 0.8f)
+                                    color = if (isSelected) Depth.Violet else Color.White.copy(alpha = 0.8f)
                                 )
                             }
                         }
@@ -809,7 +806,7 @@ fun CustomClockBuilderDialog(
                             Icon(
                                 imageVector = Icons.Default.Remove,
                                 contentDescription = "Decrease increment",
-                                tint = Color(0xFFD0BCFF)
+                                tint = Depth.Violet
                             )
                         }
                         Slider(
@@ -817,8 +814,8 @@ fun CustomClockBuilderDialog(
                             onValueChange = { incSecs = it },
                             valueRange = 0f..60f,
                             colors = SliderDefaults.colors(
-                                activeTrackColor = Color(0xFFD0BCFF),
-                                thumbColor = Color(0xFFD0BCFF)
+                                activeTrackColor = Depth.Violet,
+                                thumbColor = Depth.Violet
                             ),
                             modifier = Modifier.weight(1f).testTag("increment_slider")
                         )
@@ -829,7 +826,7 @@ fun CustomClockBuilderDialog(
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = "Increase increment",
-                                tint = Color(0xFFD0BCFF)
+                                tint = Depth.Violet
                             )
                         }
                     }
@@ -851,7 +848,7 @@ fun CustomClockBuilderDialog(
                             Icon(
                                 imageVector = Icons.Default.Remove,
                                 contentDescription = "Decrease delay",
-                                tint = Color(0xFFD0BCFF)
+                                tint = Depth.Violet
                             )
                         }
                         Slider(
@@ -859,8 +856,8 @@ fun CustomClockBuilderDialog(
                             onValueChange = { delaySecs = it },
                             valueRange = 0f..60f,
                             colors = SliderDefaults.colors(
-                                activeTrackColor = Color(0xFFD0BCFF),
-                                thumbColor = Color(0xFFD0BCFF)
+                                activeTrackColor = Depth.Violet,
+                                thumbColor = Depth.Violet
                             ),
                             modifier = Modifier.weight(1f).testTag("delay_slider")
                         )
@@ -871,7 +868,7 @@ fun CustomClockBuilderDialog(
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = "Increase delay",
-                                tint = Color(0xFFD0BCFF)
+                                tint = Depth.Violet
                             )
                         }
                     }
@@ -881,11 +878,11 @@ fun CustomClockBuilderDialog(
                 OutlinedTextField(
                     value = presetName,
                     onValueChange = { presetName = it },
-                    label = { Text("Custom Mode Label (eg. Modern Speed)") },
+                    label = { Text("Name (optional)") },
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFD0BCFF),
-                        focusedLabelColor = Color(0xFFD0BCFF),
+                        focusedBorderColor = Depth.Violet,
+                        focusedLabelColor = Depth.Violet,
                         unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
                         unfocusedLabelColor = Color.White.copy(alpha = 0.5f)
                     ),
@@ -924,7 +921,7 @@ fun CustomClockBuilderDialog(
                                 )
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD0BCFF), contentColor = Color(0xFF381E72)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Depth.Violet, contentColor = Depth.Ink),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.testTag("apply_preset_submit")
                     ) {
@@ -947,7 +944,7 @@ fun PresetsOverviewDialog(
     Dialog(onDismissRequest = onDismiss) {
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = GeometricSurfaceDark,
+                containerColor = Depth.Slab,
                 contentColor = Color.White
             ),
             shape = RoundedCornerShape(24.dp),
@@ -959,7 +956,7 @@ fun PresetsOverviewDialog(
                 modifier = Modifier.padding(20.dp)
             ) {
                 Text(
-                    text = "Saved Presets",
+                    text = "Saved presets",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.padding(bottom = 16.dp)
                 )
@@ -980,7 +977,7 @@ fun PresetsOverviewDialog(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                "No active presets load",
+                                "No presets yet",
                                 color = Color.White.copy(alpha = 0.5f),
                                 fontSize = 14.sp
                             )
@@ -995,7 +992,7 @@ fun PresetsOverviewDialog(
                     ) {
                         presets.forEach { preset ->
                             val isSelected = preset.id == activePresetId
-                            val borderCol = if (isSelected) Color(0xFFD0BCFF) else Color.Transparent
+                            val borderCol = if (isSelected) Depth.Violet else Color.Transparent
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1018,7 +1015,7 @@ fun PresetsOverviewDialog(
                                             text = preset.name,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp,
-                                            color = if (isSelected) Color(0xFFD0BCFF) else Color.White
+                                            color = if (isSelected) Depth.Violet else Color.White
                                         )
                                         Spacer(modifier = Modifier.height(3.dp))
                                         
@@ -1037,7 +1034,7 @@ fun PresetsOverviewDialog(
                                     if (preset.isCustom) {
                                         IconButton(
                                             onClick = { onDelete(preset.id) },
-                                            colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFFFF5252))
+                                            colors = IconButtonDefaults.iconButtonColors(contentColor = Depth.Coral)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Delete,
@@ -1066,15 +1063,24 @@ fun PresetsOverviewDialog(
     }
 }
 
-// FORMAT HELPER
+/**
+ * Formats a clock reading: `H:MM:SS` from an hour up, `MM:SS` below that, and tenths of a second
+ * in the last ten seconds. Always uses Western digits and a full stop, whatever the phone's language.
+ */
 fun formatChessClockTime(timeMs: Long): String {
-    if (timeMs >= 10_000L) {
-        val minutes = (timeMs / 60_000L).toInt()
-        val seconds = ((timeMs % 60_000L) / 1000L).toInt()
-        return "%02d:%02d".format(minutes, seconds)
-    } else {
-        // Less than 10 seconds, return tenths of a second precision
-        val seconds = timeMs / 1000f
-        return "%.1f".format(seconds)
+    val clamped = timeMs.coerceAtLeast(0L)
+    return when {
+        clamped >= 3_600_000L -> {
+            val hours = clamped / 3_600_000L
+            val minutes = (clamped % 3_600_000L) / 60_000L
+            val seconds = (clamped % 60_000L) / 1000L
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        clamped >= 10_000L -> {
+            val minutes = clamped / 60_000L
+            val seconds = (clamped % 60_000L) / 1000L
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+        else -> String.format(Locale.US, "%.1f", clamped / 1000f)
     }
 }

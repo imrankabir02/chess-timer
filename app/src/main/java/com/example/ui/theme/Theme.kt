@@ -10,18 +10,22 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import com.example.ui.design.Depth
 
+/** The night-room palette from [Depth], so Material parts (switches, sliders, dialogs) match. */
 private val GeometricColorScheme = darkColorScheme(
-  primary = GeometricAccentLavender,
-  onPrimary = GeometricPurpleDark,
-  secondary = GeometricActiveCyan,
-  onSecondary = GeometricActiveOnCyan,
-  background = GeometricDarkBackground,
-  onBackground = Color.White,
-  surface = GeometricSurfaceDark,
-  onSurface = Color.White,
-  surfaceVariant = GeometricInactivePlayer,
-  onSurfaceVariant = Color.White.copy(alpha = 0.7f)
+  primary = Depth.Cyan,
+  onPrimary = Depth.Ink,
+  secondary = Depth.Violet,
+  onSecondary = Depth.Ink,
+  tertiary = Depth.Gold,
+  background = Depth.Night,
+  onBackground = Depth.TextHigh,
+  surface = Depth.Slab,
+  onSurface = Depth.TextHigh,
+  surfaceVariant = Depth.SlabHigh,
+  onSurfaceVariant = Depth.TextMid,
+  outline = Depth.TextLow
 )
 
 private val DarkColorScheme =

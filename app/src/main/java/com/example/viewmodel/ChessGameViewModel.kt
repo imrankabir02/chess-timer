@@ -22,9 +22,19 @@ import com.example.data.TimePreset
 import com.example.data.TimePresetRepository
 import com.example.model.ChessGameUiState
 import com.example.model.ChessSetup
+import com.example.model.ChessSide
 import com.example.model.GameTimeControl
+import com.example.model.NearbyPeer
+import com.example.model.NearbyPhase
+import com.example.model.NearbyRole
+import com.example.model.NearbySession
 import com.example.model.PendingPromotion
 import com.example.model.TimingStyle
+import com.example.nearby.GoogleNearbyLink
+import com.example.nearby.LinkEvent
+import com.example.nearby.NearbyLink
+import com.example.nearby.NearbyMessage
+import com.example.nearby.NearbyProtocol
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,6 +90,20 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
     private var botRandom: Random = Random.Default
     internal var botSearchContext: CoroutineContext = Dispatchers.Default
 
+    /** The connection to the other phone in a nearby game, if any. */
+    private var link: NearbyLink? = null
+    private var linkJob: Job? = null
+
+    /** What the host will start the nearby game with once the other phone connects. */
+    private var hostTimeControl: GameTimeControl = GameTimeControl.DEFAULT
+    private var hostSide: ChessSide = ChessSide.RANDOM
+
+    /** Test hook: swaps the radio layer for a fake. */
+    internal var linkFactory: () -> NearbyLink = { GoogleNearbyLink(getApplication()) }
+
+    /** The name the other phone sees for this one. */
+    internal var localDeviceName: String = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android phone"
+
     private val toneGenerator = try {
         ToneGenerator(AudioManager.STREAM_MUSIC, 70)
     } catch (e: Exception) {
@@ -100,6 +124,19 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         timeControl: GameTimeControl = _state.value.timeControl,
         setup: ChessSetup = _state.value.setup
     ) {
+        // A new game against a nearby phone has to be agreed by both phones.
+        if (_state.value.nearby != null) {
+            requestRematch()
+            return
+        }
+        startGame(timeControl, setup, nearby = null)
+    }
+
+    private fun startGame(
+        timeControl: GameTimeControl,
+        setup: ChessSetup,
+        nearby: NearbySession?
+    ) {
         stopClock()
         botJob?.cancel()
         val startTime = if (timeControl.isUnlimited) 0L else timeControl.initialTimeMs
@@ -118,13 +155,20 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
                 delayBufferMs = initialDelayFor(timeControl),
                 clockRunning = false,
                 clockStarted = false,
-                // Playing Black against the computer means sitting behind the black pieces.
-                boardFlipped = dealt.vsComputer && dealt.humanColor == PieceColor.BLACK,
+                // Playing Black against the computer, or on your own phone, means sitting behind
+                // the black pieces.
+                boardFlipped = if (nearby != null) {
+                    nearby.localColor == PieceColor.BLACK
+                } else {
+                    dealt.vsComputer && dealt.humanColor == PieceColor.BLACK
+                },
                 // Passing the device back and forth makes no sense with only one player at it.
-                autoFlip = current.autoFlip && !dealt.vsComputer,
+                autoFlip = current.autoFlip && !dealt.vsComputer && nearby == null,
                 soundEnabled = current.soundEnabled,
                 vibrationEnabled = current.vibrationEnabled,
-                setupSeen = true
+                setupSeen = true,
+                nearby = nearby,
+                boardTilt = current.boardTilt
             )
         }
         vibrate(30)
@@ -152,6 +196,9 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         if (current.isOver || current.pendingPromotion != null || current.isPaused) return
         // The board belongs to the computer while it is on move.
         if (current.isComputerTurn) return
+        // In a two-phone game, the other player's pieces move only from their own phone, and
+        // nothing moves until both phones are connected.
+        if (current.isNearbyGame && !current.boardEnabled) return
         if (!Square.isValid(square)) return
 
         if (current.selectedSquare == square) {
@@ -210,9 +257,14 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         clearSelection()
     }
 
-    private fun applyMove(move: Move) {
+    /**
+     * Plays [move]. In a nearby game, a move from the other phone brings the mover's own clock
+     * reading with it in [remoteMoverTimeMs], which replaces this phone's estimate.
+     */
+    private fun applyMove(move: Move, remoteMoverTimeMs: Long? = null) {
         val played = _state.value.game.play(move) ?: return
         val mover = _state.value.sideToMove
+        val sendToPeer = remoteMoverTimeMs == null && _state.value.isNearbyGame
 
         // The mover's clock stops the moment the piece lands, before anything else is worked out.
         stopClock()
@@ -228,8 +280,11 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 0L
             }
-            val whiteTime = state.whiteTimeMs + if (mover == PieceColor.WHITE) bonus else 0L
-            val blackTime = state.blackTimeMs + if (mover == PieceColor.BLACK) bonus else 0L
+            var whiteTime = state.whiteTimeMs + if (mover == PieceColor.WHITE) bonus else 0L
+            var blackTime = state.blackTimeMs + if (mover == PieceColor.BLACK) bonus else 0L
+            if (remoteMoverTimeMs != null && !state.timeControl.isUnlimited) {
+                if (mover == PieceColor.WHITE) whiteTime = remoteMoverTimeMs else blackTime = remoteMoverTimeMs
+            }
             snapshot = whiteTime to blackTime
             clockShouldRun = !state.timeControl.isUnlimited && !played.isOver
 
@@ -248,11 +303,16 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
                     state.boardFlipped
                 },
                 notice = null,
-                resultDismissed = false
+                resultDismissed = false,
+                incomingDrawOffer = false
             )
         }
 
         clockHistory.add(snapshot)
+        if (sendToPeer) {
+            val moverTime = if (mover == PieceColor.WHITE) snapshot.first else snapshot.second
+            sendToPeer(NearbyMessage.MovePlayed(played.moveCount, move.uci, moverTime))
+        }
         announceMove(played, move)
 
         if (clockShouldRun) restartClockLoop()
@@ -356,8 +416,11 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun pauseClock() {
-        if (!_state.value.clockRunning) return
+        // Neither phone can halt a nearby game's clocks on its own.
+        if (!_state.value.clockRunning || _state.value.nearby != null) return
         stopClock()
+        // The computer waits as well; otherwise its move would land and set the clock going again.
+        stopComputerTurn()
         _state.update { it.copy(clockRunning = false) }
         vibrate(40)
     }
@@ -368,15 +431,44 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         if (!current.clockStarted || current.clockRunning) return
         _state.update { it.copy(clockRunning = true) }
         restartClockLoop()
+        startComputerTurnIfNeeded()
+    }
+
+    /**
+     * The game went out of view: the player went back to the menu or switched apps. A game on this
+     * device pauses so nobody loses time they could not see. A nearby game keeps going, because the
+     * other player is still at the board.
+     */
+    fun onScreenHidden() {
+        if (_state.value.nearby == null) pauseClock()
     }
 
     fun toggleClock() {
         if (_state.value.clockRunning) pauseClock() else resumeClock()
     }
 
+    /**
+     * Resigns for the player at this phone: your own colour against the computer or a nearby phone.
+     * In a two-player game on one device the screen asks which side resigns and calls [resign].
+     */
+    fun resignForLocalPlayer() {
+        val color = _state.value.localResignColor ?: return
+        resign(color)
+    }
+
     fun resign(color: PieceColor) {
         val current = _state.value
         if (current.isOver) return
+        if (current.isNearbyGame) {
+            // Only your own side can resign from your phone.
+            if (color != current.nearby?.localColor) return
+            sendToPeer(NearbyMessage.Resign(color))
+        }
+        applyResign(color)
+    }
+
+    private fun applyResign(color: PieceColor) {
+        if (_state.value.isOver) return
         stopClock()
         stopComputerTurn()
         _state.update {
@@ -418,6 +510,13 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
     fun offerDraw() {
         val current = _state.value
         if (current.isOver) return
+        if (current.isNearbyGame) {
+            sendToPeer(NearbyMessage.DrawOffer)
+            _state.update {
+                it.copy(notice = "Draw offered. Waiting for ${it.nearby?.opponentLabel ?: "your opponent"}.")
+            }
+            return
+        }
         val engine = bot
         val computerColor = current.setup.computerColor
         if (engine == null || computerColor == null) {
@@ -474,8 +573,309 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update { it.copy(vibrationEnabled = !it.vibrationEnabled) }
     }
 
+    fun toggleBoardTilt() {
+        _state.update { it.copy(boardTilt = !it.boardTilt) }
+    }
+
     fun dismissResult() {
         _state.update { it.copy(resultDismissed = true) }
+    }
+
+    // endregion
+
+    // region Nearby play
+
+    /**
+     * Makes this phone visible as a game another phone can join. The game starts as soon as one
+     * connects, with [timeControl] and this phone playing [side].
+     */
+    fun hostNearby(timeControl: GameTimeControl, side: ChessSide) {
+        hostTimeControl = timeControl
+        hostSide = side
+        openLink(NearbySession(role = NearbyRole.HOST)) { it.startHosting(localDeviceName) }
+    }
+
+    /** Starts looking for a phone nearby that is hosting a game. */
+    fun joinNearby() {
+        openLink(NearbySession(role = NearbyRole.GUEST)) { it.startDiscovering(localDeviceName) }
+    }
+
+    /** Asks a phone found by [joinNearby] to connect. */
+    fun connectTo(peer: NearbyPeer) {
+        val session = _state.value.nearby ?: return
+        if (session.phase != NearbyPhase.SEARCHING) return
+        updateNearby { it.copy(phase = NearbyPhase.CONNECTING, opponentName = peer.name, message = null) }
+        link?.connect(peer.id)
+    }
+
+    /** Ends the nearby game or search and goes back to a game on this device. */
+    fun leaveNearby() {
+        if (_state.value.nearby == null) return
+        sendToPeer(NearbyMessage.Bye)
+        closeLink()
+        startGame(_state.value.timeControl, ChessSetup(), nearby = null)
+    }
+
+    /** Asks for another game. It starts once both phones have asked. */
+    fun requestRematch() {
+        val session = _state.value.nearby ?: return
+        if (!session.inGame || session.phase != NearbyPhase.CONNECTED) return
+        if (session.role == NearbyRole.HOST && session.rematchOffered) {
+            startHostedGame(swapColours = true)
+            return
+        }
+        updateNearby { it.copy(rematchRequested = true) }
+        sendToPeer(NearbyMessage.RematchRequest)
+        _state.update {
+            it.copy(notice = "Asked ${it.nearby?.opponentLabel ?: "your opponent"} for another game.")
+        }
+    }
+
+    fun acceptDraw() {
+        if (!_state.value.incomingDrawOffer) return
+        _state.update { it.copy(incomingDrawOffer = false) }
+        sendToPeer(NearbyMessage.DrawReply(accepted = true))
+        finishWithAgreedDraw()
+    }
+
+    fun declineDraw() {
+        if (!_state.value.incomingDrawOffer) return
+        _state.update { it.copy(incomingDrawOffer = false) }
+        sendToPeer(NearbyMessage.DrawReply(accepted = false))
+    }
+
+    private fun openLink(session: NearbySession, start: (NearbyLink) -> Unit) {
+        closeLink()
+        stopClock()
+        stopComputerTurn()
+        val created = try {
+            linkFactory()
+        } catch (e: RuntimeException) {
+            _state.update {
+                it.copy(nearby = session.copy(message = "Nearby play isn't available on this phone."))
+            }
+            return
+        }
+        link = created
+        _state.update { it.copy(nearby = session) }
+        linkJob = viewModelScope.launch {
+            created.events.collect { onLinkEvent(it) }
+        }
+        start(created)
+    }
+
+    private fun closeLink() {
+        linkJob?.cancel()
+        linkJob = null
+        link?.stop()
+        link = null
+    }
+
+    private fun updateNearby(change: (NearbySession) -> NearbySession) {
+        _state.update { state -> state.nearby?.let { state.copy(nearby = change(it)) } ?: state }
+    }
+
+    private fun sendToPeer(message: NearbyMessage) {
+        link?.send(NearbyProtocol.encode(message))
+    }
+
+    internal fun onLinkEvent(event: LinkEvent) {
+        val session = _state.value.nearby ?: return
+        when (event) {
+            is LinkEvent.Found -> updateNearby {
+                it.copy(peers = (it.peers.filterNot { p -> p.id == event.endpointId } +
+                    NearbyPeer(event.endpointId, event.name)))
+            }
+            is LinkEvent.Lost -> updateNearby {
+                it.copy(peers = it.peers.filterNot { p -> p.id == event.endpointId })
+            }
+            is LinkEvent.Authenticating -> updateNearby {
+                it.copy(
+                    phase = NearbyPhase.CONNECTING,
+                    opponentName = event.name,
+                    authDigits = event.digits,
+                    message = null
+                )
+            }
+            is LinkEvent.Connected -> {
+                updateNearby {
+                    it.copy(phase = NearbyPhase.CONNECTED, opponentName = event.name, message = null)
+                }
+                sendToPeer(NearbyMessage.Hello(NearbyProtocol.VERSION, localDeviceName))
+                if (session.role == NearbyRole.HOST) startHostedGame(swapColours = false)
+            }
+            is LinkEvent.Disconnected -> onPeerGone("The connection to ${session.opponentLabel} dropped.")
+            is LinkEvent.Failed -> updateNearby {
+                // A failed attempt sends a guest back to the list of phones it found.
+                val phase = if (it.phase == NearbyPhase.CONNECTING) NearbyPhase.SEARCHING else it.phase
+                it.copy(phase = phase, message = event.reason, authDigits = null)
+            }
+            is LinkEvent.Received -> NearbyProtocol.decode(event.text)?.let { onPeerMessage(it) }
+        }
+    }
+
+    /** The host deals the colours and starts a game, then tells the guest how it was set up. */
+    private fun startHostedGame(swapColours: Boolean) {
+        val session = _state.value.nearby ?: return
+        val hostColor = if (swapColours) session.localColor.opposite else hostSide.resolve(botRandom)
+        val control = if (swapColours) _state.value.timeControl else hostTimeControl
+        startGame(
+            control,
+            ChessSetup(),
+            session.copy(
+                localColor = hostColor,
+                inGame = true,
+                rematchRequested = false,
+                rematchOffered = false,
+                authDigits = null,
+                message = null
+            )
+        )
+        sendToPeer(NearbyMessage.Setup(guestColor = hostColor.opposite, timeControl = control))
+    }
+
+    private fun onPeerMessage(message: NearbyMessage) {
+        val state = _state.value
+        val session = state.nearby ?: return
+        when (message) {
+            is NearbyMessage.Hello -> {
+                if (message.version != NearbyProtocol.VERSION) {
+                    sendToPeer(NearbyMessage.Bye)
+                    closeLink()
+                    updateNearby {
+                        it.copy(
+                            phase = NearbyPhase.DISCONNECTED,
+                            message = "Both phones need the same version of the app."
+                        )
+                    }
+                } else {
+                    updateNearby { it.copy(opponentName = message.name.ifBlank { it.opponentName }) }
+                }
+            }
+            is NearbyMessage.Setup -> if (session.role == NearbyRole.GUEST) {
+                startGame(
+                    message.timeControl,
+                    ChessSetup(),
+                    session.copy(
+                        phase = NearbyPhase.CONNECTED,
+                        localColor = message.guestColor,
+                        inGame = true,
+                        rematchRequested = false,
+                        rematchOffered = false,
+                        authDigits = null,
+                        message = null
+                    )
+                )
+            }
+            is NearbyMessage.MovePlayed -> onRemoteMove(message)
+            is NearbyMessage.Resign -> if (message.color != session.localColor) applyResign(message.color)
+            NearbyMessage.DrawOffer -> if (!state.isOver) {
+                _state.update { it.copy(incomingDrawOffer = true) }
+                playTone(ToneGenerator.TONE_PROP_ACK, 120)
+            }
+            is NearbyMessage.DrawReply -> if (message.accepted) {
+                finishWithAgreedDraw()
+            } else {
+                _state.update { it.copy(notice = "${session.opponentLabel} wants to play on.") }
+                playTone(ToneGenerator.TONE_PROP_NACK, 150)
+            }
+            is NearbyMessage.Flag -> if (message.color != session.localColor && !state.isOver) {
+                stopClock()
+                _state.update {
+                    it.copy(
+                        game = it.game.flag(message.color),
+                        whiteTimeMs = if (message.color == PieceColor.WHITE) 0L else it.whiteTimeMs,
+                        blackTimeMs = if (message.color == PieceColor.BLACK) 0L else it.blackTimeMs,
+                        clockRunning = false,
+                        resultDismissed = false
+                    )
+                }
+                signalGameOver()
+            }
+            NearbyMessage.RematchRequest -> {
+                if (session.role == NearbyRole.HOST && session.rematchRequested) {
+                    startHostedGame(swapColours = true)
+                } else {
+                    updateNearby { it.copy(rematchOffered = true) }
+                    _state.update { it.copy(notice = "${session.opponentLabel} wants another game.") }
+                }
+            }
+            NearbyMessage.SyncRequest -> sendToPeer(
+                NearbyMessage.Sync(state.whiteTimeMs, state.blackTimeMs, state.game.history.map { it.move.uci })
+            )
+            is NearbyMessage.Sync -> onSync(message)
+            NearbyMessage.Bye -> onPeerGone("${session.opponentLabel} left the game.")
+        }
+    }
+
+    private fun onRemoteMove(message: NearbyMessage.MovePlayed) {
+        val state = _state.value
+        val session = state.nearby ?: return
+        if (!session.inGame || state.isOver) return
+        when {
+            // Already have it: a repeat after a shaky connection.
+            message.ply <= state.game.moveCount -> return
+            message.ply == state.game.moveCount + 1 && state.sideToMove != session.localColor -> {
+                val move = parseUci(state, message.uci)
+                if (move != null) {
+                    clearSelection()
+                    applyMove(move, remoteMoverTimeMs = message.moverTimeMs)
+                } else {
+                    sendToPeer(NearbyMessage.SyncRequest)
+                }
+            }
+            // A move went missing somewhere: ask for the whole game.
+            else -> sendToPeer(NearbyMessage.SyncRequest)
+        }
+    }
+
+    /** Rebuilds the game from the other phone's full move list, keeping whichever is further on. */
+    private fun onSync(message: NearbyMessage.Sync) {
+        val state = _state.value
+        if (message.moves.size <= state.game.moveCount) return
+        var game = ChessGame.new()
+        for (uci in message.moves) {
+            val move = parseUci(game, uci) ?: return
+            game = game.play(move) ?: return
+        }
+        stopClock()
+        clockHistory.clear()
+        clockHistory.add(message.whiteMs to message.blackMs)
+        val running = !state.timeControl.isUnlimited && !game.isOver && game.moveCount > 0
+        val rebuilt = game
+        _state.update {
+            it.copy(
+                game = rebuilt,
+                whiteTimeMs = message.whiteMs,
+                blackTimeMs = message.blackMs,
+                clockRunning = running,
+                clockStarted = it.clockStarted || rebuilt.moveCount > 0,
+                selectedSquare = Square.NONE,
+                legalTargets = emptySet(),
+                pendingPromotion = null
+            )
+        }
+        if (running) restartClockLoop()
+    }
+
+    private fun onPeerGone(reason: String) {
+        stopClock()
+        closeLink()
+        updateNearby {
+            it.copy(phase = NearbyPhase.DISCONNECTED, message = reason, authDigits = null, peers = emptyList())
+        }
+        _state.update { it.copy(clockRunning = false, incomingDrawOffer = false) }
+    }
+
+    private fun parseUci(state: ChessGameUiState, uci: String): Move? = parseUci(state.game, uci)
+
+    private fun parseUci(game: ChessGame, uci: String): Move? {
+        if (uci.length !in 4..5) return null
+        val from = Square.fromName(uci.substring(0, 2))
+        val to = Square.fromName(uci.substring(2, 4))
+        if (from == Square.NONE || to == Square.NONE) return null
+        val promotion = uci.getOrNull(4)?.let { PieceType.fromChar(it) ?: return null }
+        return game.position.findLegalMove(from, to, promotion)
     }
 
     // endregion
@@ -532,13 +932,16 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
                         lowTimePip = true
                     }
 
+                    // In a nearby game only the owner of a clock calls its flag; the other clock sits at
+                    // zero until that phone says so.
+                    val owner = current.nearby?.takeIf { it.inGame }?.localColor
                     if (whiteTime <= 0L) {
                         whiteTime = 0L
-                        flagged = PieceColor.WHITE
+                        if (owner == null || owner == PieceColor.WHITE) flagged = PieceColor.WHITE
                     }
                     if (blackTime <= 0L) {
                         blackTime = 0L
-                        flagged = PieceColor.BLACK
+                        if (owner == null || owner == PieceColor.BLACK) flagged = PieceColor.BLACK
                     }
 
                     val loser = flagged
@@ -552,8 +955,10 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
 
-                if (flagged != null) {
+                val fallen = flagged
+                if (fallen != null) {
                     stopComputerTurn()
+                    if (_state.value.isNearbyGame) sendToPeer(NearbyMessage.Flag(fallen))
                     signalGameOver()
                     break
                 }
@@ -617,6 +1022,8 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
         stopClock()
         botJob?.cancel()
+        linkJob?.cancel()
+        link?.stop()
         try {
             toneGenerator?.release()
         } catch (e: Exception) {
