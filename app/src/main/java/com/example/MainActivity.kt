@@ -30,12 +30,21 @@ class MainActivity : ComponentActivity() {
     setContent {
       MyApplicationTheme {
         var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+        // True when chess was opened from "Play on two phones", so it starts on that choice.
+        var chessOnTwoPhones by rememberSaveable { mutableStateOf(false) }
 
         BackHandler(enabled = screen != AppScreen.HOME) { screen = AppScreen.HOME }
 
         when (screen) {
           AppScreen.HOME -> HomeScreen(
-              onPlayChess = { screen = AppScreen.PLAY },
+              onPlayChess = {
+                chessOnTwoPhones = false
+                screen = AppScreen.PLAY
+              },
+              onPlayNearby = {
+                chessOnTwoPhones = true
+                screen = AppScreen.PLAY
+              },
               onOpenClock = { screen = AppScreen.CLOCK },
               onPlayLudo = { screen = AppScreen.LUDO },
               modifier = Modifier.fillMaxSize()
@@ -46,6 +55,7 @@ class MainActivity : ComponentActivity() {
             ChessGameScreen(
                 viewModel = gameViewModel,
                 modifier = Modifier.fillMaxSize(),
+                startWithNearby = chessOnTwoPhones,
                 onExit = { screen = AppScreen.HOME }
             )
           }

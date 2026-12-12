@@ -64,7 +64,8 @@ object NearbyProtocol {
     }
 
     /** Reads one message, or returns null for anything malformed rather than throwing. */
-    fun decode(text: String): NearbyMessage? = try {
+    fun decode(text: String): NearbyMessage? {
+        return try {
         val parts = text.split(SEP)
         when (parts[0]) {
             // The name is the last field and may itself contain the separator.
@@ -98,6 +99,7 @@ object NearbyProtocol {
     } catch (e: RuntimeException) {
         // Index, number-format and enum errors all mean the same thing: not a message we can use.
         null
+    }
     }
 
     private fun join(vararg fields: Any): String = fields.joinToString(SEP)

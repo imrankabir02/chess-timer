@@ -1,5 +1,19 @@
 package com.example.ui
 
+import com.example.ui.theme.BoardFrameDark
+
+import com.example.ui.theme.BoardFrameLight
+
+import androidx.compose.ui.graphics.lerp
+
+import androidx.compose.ui.graphics.Brush
+
+import androidx.compose.ui.draw.drawBehind
+
+import androidx.compose.ui.draw.shadow
+
+import androidx.compose.foundation.layout.padding
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -70,9 +84,20 @@ fun LudoBoardView(
     modifier: Modifier = Modifier,
     onTokenClick: (LudoColor, Int) -> Unit = { _, _ -> }
 ) {
-    BoxWithConstraints(
+    // The board sits in a raised wooden tray, so it reads as a real object on the table.
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(22.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(BoardFrameLight, BoardFrameDark)))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.25f), Color.Transparent)), RoundedCornerShape(20.dp))
+            .padding(8.dp)
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .shadow(4.dp, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(LudoBoardCream)
             .testTag("ludo_board")
     ) {
@@ -81,18 +106,26 @@ fun LudoBoardView(
 
         Canvas(modifier = Modifier.fillMaxSize()) { drawBoard() }
 
-        // One shared pulse drives every highlighted token.
-        val pulse by rememberInfiniteTransition(label = "tokenPulse").animateFloat(
-            initialValue = 1f,
-            targetValue = 1.16f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 620, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "tokenPulseScale"
-        )
-
         val placements = tokenPlacements(state)
+
+        // One shared pulse drives every highlighted token. It only exists while a token can be
+        // moved, so an idle board is not redrawn sixty times a second.
+        val anyMovable = placements.any { state.isMovable(it.token.color, it.token.index) }
+        val pulse = if (anyMovable) {
+            val value by rememberInfiniteTransition(label = "tokenPulse").animateFloat(
+                initialValue = 1f,
+                targetValue = 1.16f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 620, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "tokenPulseScale"
+            )
+            value
+        } else {
+            1f
+        }
+
         placements.forEach { placement ->
             LudoTokenView(
                 token = placement.token,
@@ -106,6 +139,7 @@ fun LudoBoardView(
                 onClick = { onTokenClick(placement.token.color, placement.token.index) }
             )
         }
+    }
     }
 }
 
@@ -165,8 +199,19 @@ private fun LudoTokenView(
             .offset(x = cell * x - diameter / 2, y = cell * y - diameter / 2)
             .size(diameter)
             .scale(if (isMovable) pulse else 1f)
+            .shadow(if (isMovable) 8.dp else 4.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CircleShape)
-            .background(token.color.brand)
+            // A domed token: lit from the top left, falling into shadow at the far edge.
+            .drawBehind {
+                val brand = token.color.brand
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(lerp(brand, Color.White, 0.5f), brand, lerp(brand, Color.Black, 0.4f)),
+                        center = Offset(size.width * 0.35f, size.height * 0.3f),
+                        radius = size.width * 0.8f
+                    )
+                )
+            }
             .border(
                 width = if (isMovable || isLastMoved) 2.5.dp else 1.5.dp,
                 color = if (isMovable) Color.White else Color.White.copy(alpha = 0.85f),
@@ -176,11 +221,13 @@ private fun LudoTokenView(
             .testTag("token_${token.color.name.lowercase()}_${token.index}"),
         contentAlignment = Alignment.Center
     ) {
+        // A glossy highlight, set slightly off centre like light on a real token.
         Box(
             modifier = Modifier
-                .size(diameter * 0.34f)
+                .offset(x = -diameter * 0.12f, y = -diameter * 0.14f)
+                .size(diameter * 0.26f)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.9f))
+                .background(Color.White.copy(alpha = 0.75f))
         )
     }
 }
@@ -220,6 +267,16 @@ private fun DrawScope.drawCellBox(
     val topLeft = Offset(col * cell, row * cell)
     val boxSize = Size(cell, cell)
     drawRect(color = fill, topLeft = topLeft, size = boxSize)
+    // A soft sheen on the upper half gives each square a slight bevel.
+    drawRect(
+        brush = Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
+            startY = topLeft.y,
+            endY = topLeft.y + cell * 0.6f
+        ),
+        topLeft = topLeft,
+        size = boxSize
+    )
     drawRect(
         color = LudoPathBorder,
         topLeft = topLeft,

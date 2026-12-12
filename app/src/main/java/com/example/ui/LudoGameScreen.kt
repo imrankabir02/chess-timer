@@ -1,6 +1,21 @@
 package com.example.ui
 
 import androidx.compose.animation.core.RepeatMode
+import com.example.ui.design.depthSlab
+import com.example.ui.design.DepthIconButton
+import com.example.ui.design.DepthButton
+import com.example.ui.design.DepthBackground
+import com.example.ui.design.Depth
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -71,10 +86,6 @@ import com.example.ludo.LudoPlayer
 import com.example.ludo.LudoRules
 import com.example.model.LudoSetup
 import com.example.model.LudoUiState
-import com.example.ui.theme.GeometricAccentLavender
-import com.example.ui.theme.GeometricDarkBackground
-import com.example.ui.theme.GeometricPurpleDark
-import com.example.ui.theme.GeometricSurfaceDark
 import com.example.viewmodel.LudoViewModel
 
 /** The Ludo table: four seats, one board and a die. */
@@ -86,6 +97,17 @@ fun LudoGameScreen(
 ) {
     val state by viewModel.state.collectAsState()
     var showSetup by remember { mutableStateOf(false) }
+    var confirmNewGame by remember { mutableStateOf(false) }
+
+    // A game of Ludo runs long, so the screen stays awake while it is open.
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
+    // Starting over throws a game away, so ask first once any token has left its yard.
+    val gameInProgress = !state.game.isOver && state.game.allTokens.any { it.progress > 0 }
 
     // Offer the table setup once, so the choice of two, three or four players is the first
     // thing a player sees rather than something hidden behind an icon.
@@ -96,13 +118,23 @@ fun LudoGameScreen(
         }
     }
 
-    Column(
-        modifier = modifier
+    DepthBackground(
+        modifier = modifier,
+        accent = state.currentColor.brand,
+        secondAccent = Depth.Violet
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier
             .fillMaxSize()
-            .background(GeometricDarkBackground)
             .statusBarsPadding()
             .navigationBarsPadding()
+    ) {
+    val screenHeight = maxHeight
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .heightIn(min = screenHeight)
             .padding(horizontal = 10.dp)
     ) {
         LudoTopBar(
@@ -110,8 +142,14 @@ fun LudoGameScreen(
             onExit = onExit,
             onOpenSetup = { showSetup = true },
             onToggleSound = { viewModel.toggleSound() },
-            onNewGame = { viewModel.newGame() }
+            onNewGame = {
+                if (gameInProgress) confirmNewGame = true else viewModel.newGame()
+            }
         )
+
+        // The board and its seats sit in the middle of the screen, with equal space above and
+        // below, on tall phones and short ones alike.
+        Spacer(modifier = Modifier.weight(1f))
 
         // The four seats sit in the corners that match their yards on the board, and the die
         // belongs to whoever is on turn — so each player rolls from their own side of the table.
@@ -143,9 +181,52 @@ fun LudoGameScreen(
             onRoll = { viewModel.rollDice() }
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         CommentaryBar(state = state)
+
+        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+    }
+    }
+
+    if (confirmNewGame) {
+        Dialog(onDismissRequest = { confirmNewGame = false }) {
+            DialogCard {
+                Column(modifier = Modifier.padding(22.dp)) {
+                    Text(
+                        text = "Start a new game?",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Depth.TextHigh
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "The game on the board now will be lost.",
+                        fontSize = 14.sp,
+                        color = Depth.TextMid
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    PrimaryKey(
+                        label = "New game",
+                        onClick = {
+                            confirmNewGame = false
+                            viewModel.newGame()
+                        },
+                        color = Depth.CoralDeep,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "confirm_ludo_new_game"
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    QuietAction(
+                        label = "Keep playing",
+                        onClick = { confirmNewGame = false },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
     }
 
     if (showSetup) {
@@ -182,75 +263,77 @@ private fun LudoTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(
+        DepthIconButton(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Back to modes",
             onClick = onExit,
-            colors = IconButtonDefaults.iconButtonColors(contentColor = GeometricAccentLavender),
-            modifier = Modifier.testTag("exit_ludo_button")
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to modes")
-        }
+            size = 44.dp,
+            testTag = "exit_ludo_button"
+        )
+
+        Spacer(modifier = Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "Ludo",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                color = Depth.TextHigh
             )
             Text(
                 text = state.setup.describe(),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.55f)
+                color = Depth.TextLow,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         // A plain "4P" pill: the number of players is a choice, not something buried in a menu.
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(GeometricAccentLavender.copy(alpha = 0.16f))
-                .border(1.dp, GeometricAccentLavender.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                .clickable { onOpenSetup() }
-                .padding(horizontal = 10.dp, vertical = 7.dp)
-                .testTag("players_button"),
-            verticalAlignment = Alignment.CenterVertically
+        DepthButton(
+            onClick = onOpenSetup,
+            color = Depth.VioletDeep,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            testTag = "players_button",
+            onClickLabel = "Choose players"
         ) {
-            Icon(
-                imageVector = Icons.Default.People,
-                contentDescription = "Choose players",
-                tint = GeometricAccentLavender,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = "${state.setup.playerCount}P",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = GeometricAccentLavender
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.People,
+                    contentDescription = "Choose players",
+                    tint = Depth.TextHigh,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "${state.setup.playerCount}P",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Depth.TextHigh
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
-        IconButton(
+        DepthIconButton(
+            icon = if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeMute,
+            contentDescription = if (state.soundEnabled) "Turn sound off" else "Turn sound on",
             onClick = onToggleSound,
-            colors = IconButtonDefaults.iconButtonColors(contentColor = GeometricAccentLavender),
-            modifier = Modifier.testTag("ludo_sound_button")
-        ) {
-            Icon(
-                imageVector = if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeMute,
-                contentDescription = "Toggle sound"
-            )
-        }
-        IconButton(
+            size = 44.dp,
+            testTag = "ludo_sound_button"
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        DepthIconButton(
+            icon = Icons.Default.Refresh,
+            contentDescription = "New game",
             onClick = onNewGame,
-            colors = IconButtonDefaults.iconButtonColors(contentColor = GeometricAccentLavender),
-            modifier = Modifier.testTag("ludo_new_game_button")
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = "New game")
-        }
+            size = 44.dp,
+            testTag = "ludo_new_game_button"
+        )
     }
 }
 
@@ -304,21 +387,29 @@ private fun SeatPanel(
     val isOnTurn = player != null && state.isOnTurn(color)
     val place = state.game.finishOrder.indexOf(color).takeIf { it >= 0 }?.plus(1)
 
+    val seatShape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
-            .height(74.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                when {
-                    player == null -> Color.White.copy(alpha = 0.03f)
-                    isOnTurn -> color.brand.copy(alpha = 0.20f)
-                    else -> GeometricSurfaceDark
+            .height(76.dp)
+            .then(
+                if (player == null) {
+                    Modifier
+                        .clip(seatShape)
+                        .background(Color.White.copy(alpha = 0.03f))
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), seatShape)
+                } else {
+                    Modifier.depthSlab(
+                        shape = seatShape,
+                        color = if (isOnTurn) lerp(Depth.Slab, color.brand, 0.28f) else Depth.Slab,
+                        elevation = if (isOnTurn) 16.dp else 6.dp,
+                        glow = if (isOnTurn) color.brand else Color.Black
+                    )
                 }
             )
             .border(
                 width = if (isOnTurn) 1.5.dp else 0.dp,
                 color = if (isOnTurn) color.brand else Color.Transparent,
-                shape = RoundedCornerShape(16.dp)
+                shape = seatShape
             )
             .testTag("seat_${color.name.lowercase()}")
     ) {
@@ -369,7 +460,7 @@ private fun SeatPanel(
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = if (isOnTurn) 1f else 0.65f)
+                            color = if (isOnTurn) Depth.TextHigh else Depth.TextMid
                         )
                     }
                     Spacer(modifier = Modifier.height(3.dp))
@@ -381,7 +472,7 @@ private fun SeatPanel(
                         },
                         fontSize = 11.sp,
                         fontWeight = if (place != null) FontWeight.Bold else FontWeight.Normal,
-                        color = if (place != null) color.brand else Color.White.copy(alpha = 0.5f)
+                        color = if (place != null) color.brand else Depth.TextLow
                     )
                     if (isOnTurn) {
                         Spacer(modifier = Modifier.height(2.dp))
@@ -415,9 +506,8 @@ private fun CommentaryBar(state: LudoUiState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(GeometricSurfaceDark)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .depthSlab(RoundedCornerShape(16.dp), color = Depth.Slab, elevation = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -429,8 +519,8 @@ private fun CommentaryBar(state: LudoUiState) {
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = state.message,
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.75f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Depth.TextHigh,
             modifier = Modifier
                 .weight(1f)
                 .testTag("ludo_message")
@@ -447,37 +537,57 @@ private fun DiceButton(
     onClick: () -> Unit,
     testTag: String = "dice_button"
 ) {
-    val spin by rememberInfiniteTransition(label = "diceSpin").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "diceSpinAngle"
-    )
+    // The die only spins while it is rolling, so nothing animates while it waits to be tapped.
+    val spin = if (isRolling) {
+        val angle by rememberInfiniteTransition(label = "diceSpin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 700),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "diceSpinAngle"
+        )
+        angle
+    } else {
+        0f
+    }
+    val shape = RoundedCornerShape(14.dp)
 
+    // A white cube: the coloured block underneath is its side, and the face sits on top of it.
     Box(
         modifier = Modifier
             .size(52.dp)
-            .rotate(if (isRolling) spin else 0f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
-            .border(
-                width = 2.dp,
-                color = if (enabled) color else Color.White.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(16.dp)
-            )
+            .graphicsLayer {
+                rotationZ = spin
+                rotationX = if (isRolling) spin / 6f else 0f
+            }
             .alpha(if (enabled || isRolling) 1f else 0.55f)
-            .clickable(enabled = enabled) { onClick() }
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
+            .shadow(if (enabled) 12.dp else 4.dp, shape, ambientColor = color, spotColor = color)
+            .clip(shape)
+            .background(Depth.edge(color))
+            .clickable(enabled = enabled, onClickLabel = "Roll the die") { onClick() }
+            .testTag(testTag)
     ) {
-        DiceFace(
-            value = value,
-            pipColor = Color(0xFF23242A),
-            modifier = Modifier.size(36.dp)
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 5.dp)
+                .clip(shape)
+                .background(Brush.linearGradient(listOf(Color.White, Color(0xFFE4E6EE))))
+                .border(
+                    width = 2.dp,
+                    color = if (enabled) color else Color.White.copy(alpha = 0.25f),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            DiceFace(
+                value = value,
+                pipColor = Color(0xFF23242A),
+                modifier = Modifier.size(34.dp)
+            )
+        }
     }
 }
 
@@ -538,14 +648,14 @@ private fun LudoSetupDialog(
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (isSelected) {
-                                    GeometricAccentLavender.copy(alpha = 0.18f)
+                                    Depth.Cyan.copy(alpha = 0.18f)
                                 } else {
                                     Color.White.copy(alpha = 0.05f)
                                 }
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) GeometricAccentLavender else Color.Transparent,
+                                if (isSelected) Depth.Cyan else Color.Transparent,
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable { playerCount = count }
@@ -556,7 +666,7 @@ private fun LudoSetupDialog(
                         Text(
                             text = "$count",
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) GeometricAccentLavender else Color.White
+                            color = if (isSelected) Depth.Cyan else Color.White
                         )
                     }
                 }
@@ -600,8 +710,8 @@ private fun LudoSetupDialog(
                             bots = if (isBot) bots + color else bots - color
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = GeometricPurpleDark,
-                            checkedTrackColor = GeometricAccentLavender
+                            checkedThumbColor = Depth.Ink,
+                            checkedTrackColor = Depth.Cyan
                         ),
                         modifier = Modifier.testTag("bot_switch_${color.name.lowercase()}")
                     )
@@ -626,8 +736,8 @@ private fun LudoSetupDialog(
                     checked = blockades,
                     onCheckedChange = { blockades = it },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = GeometricPurpleDark,
-                        checkedTrackColor = GeometricAccentLavender
+                        checkedThumbColor = Depth.Ink,
+                        checkedTrackColor = Depth.Cyan
                     ),
                     modifier = Modifier.testTag("blockades_switch")
                 )
@@ -654,8 +764,8 @@ private fun LudoSetupDialog(
                         )
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GeometricAccentLavender,
-                        contentColor = GeometricPurpleDark
+                        containerColor = Depth.Cyan,
+                        contentColor = Depth.Ink
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("ludo_start_button")
@@ -679,7 +789,7 @@ private fun LudoResultDialog(
                 Icon(
                     imageVector = Icons.Default.Casino,
                     contentDescription = null,
-                    tint = game.winner?.brand ?: GeometricAccentLavender
+                    tint = game.winner?.brand ?: Depth.Cyan
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
@@ -734,8 +844,8 @@ private fun LudoResultDialog(
                 Button(
                     onClick = onNewGame,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GeometricAccentLavender,
-                        contentColor = GeometricPurpleDark
+                        containerColor = Depth.Cyan,
+                        contentColor = Depth.Ink
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("ludo_result_new_game")

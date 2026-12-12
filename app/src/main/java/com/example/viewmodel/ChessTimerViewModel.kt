@@ -165,9 +165,13 @@ class ChessTimerViewModel(application: Application) : AndroidViewModel(applicati
         // Prevent clicks if game is finished
         if (state.gameStatus == GameStatus.FLAG_FALL) return
 
-        // Sound and vibrate feedback on actual clicks
-        vibrateFeedback(50)
-        playBeep(ToneGenerator.TONE_PROP_BEEP2)
+        // Feedback only for a tap that does something: tapping the clock that is not running, or
+        // tapping during the opponent's turn, gives no beep, so players are not misled.
+        val acts = state.gameStatus != GameStatus.RUNNING || state.activePlayer == player
+        if (acts) {
+            vibrateFeedback(50)
+            playBeep(ToneGenerator.TONE_PROP_BEEP2)
+        }
 
         when (state.gameStatus) {
             GameStatus.SETUP, GameStatus.READY -> {
