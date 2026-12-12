@@ -35,6 +35,7 @@ import com.example.chess.PieceType
 import com.example.ui.theme.AppShapes
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.Motion
+import com.example.ui.theme.PieceInk
 import com.example.ui.theme.Spacing
 
 /**
@@ -95,7 +96,11 @@ fun PlayerBar(
                     }
                     if (isActive) {
                         Spacer(Modifier.width(Spacing.s))
-                        Text("to move", style = AppTheme.type.caption, color = c.blueText)
+                        Text("to move", style = AppTheme.type.caption, color = c.blueText, maxLines = 1)
+                    }
+                    if (lowTime) {
+                        Spacer(Modifier.width(Spacing.s))
+                        Text("low time", style = AppTheme.type.caption, color = c.danger, maxLines = 1)
                     }
                 }
                 CapturedRow(captured, pieceColor, materialLead)
@@ -126,17 +131,19 @@ private fun CapturedRow(captured: List<PieceType>, takerColor: PieceColor, lead:
         return
     }
     val takenColor = if (takerColor == PieceColor.WHITE) PieceColor.BLACK else PieceColor.WHITE
+    // A light tray behind the taken pieces, so dark pieces stay visible on the dark bar.
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy((-4).dp),
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(top = 2.dp).clip(AppShapes.chip)
+            .background(AppTheme.board.light.copy(alpha = 0.9f)).padding(horizontal = 4.dp, vertical = 1.dp),
     ) {
         captured.sortedByDescending { it.materialValue }.forEach {
             ChessPieceIcon(it, takenColor, size = 18.dp)
         }
         if (lead > 0) {
             Spacer(Modifier.width(Spacing.s))
-            Text("+$lead", style = AppTheme.type.caption, color = AppTheme.colors.muted)
+            Text("+$lead", style = AppTheme.type.caption, color = PieceInk.whiteLine)
         }
     }
 }

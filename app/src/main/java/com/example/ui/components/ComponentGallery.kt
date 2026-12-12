@@ -163,7 +163,7 @@ fun HomeGallery() = GalleryPage {
     }
     ModeCard("Ludo", "2 to 4 seats, people or computer", onClick = {}, accent = c.orange) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            LudoColor.entries.forEach { LudoTokenView(it, size = 16.dp) }
+            LudoColor.entries.forEach { LudoTokenView(it, size = 14.dp) }
         }
     }
     ModeCard("Chess clock", "For a board on the table", onClick = {}, accent = c.orange) {

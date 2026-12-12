@@ -51,13 +51,19 @@ fun ClockPad(
     val c = AppTheme.colors
     val brand = if (tone == PadTone.BLUE) c.blue else c.orange
     val reduced = AppTheme.reducedMotion
-    val pulse = if (lowTime && !reduced) {
+    val pulse = if (lowTime && !isRunning && !reduced) {
         val t = rememberInfiniteTransition(label = "lowTime")
         val a by t.animateFloat(0.4f, 1f, infiniteRepeatable(tween(Motion.LOW_TIME_PULSE / 2), RepeatMode.Reverse), label = "lowTimeAlpha")
         a
     } else 1f
+    // A running clock in low time turns fully red; a waiting one gets a pulsing red rim.
+    val fill = when {
+        isRunning && lowTime -> c.danger
+        isRunning -> brand
+        else -> c.surface
+    }
     val border = when {
-        lowTime -> BorderStroke(6.dp, c.danger.copy(alpha = pulse))
+        lowTime && !isRunning -> BorderStroke(6.dp, c.danger.copy(alpha = pulse))
         isRunning -> null
         else -> BorderStroke(2.dp, brand.copy(alpha = 0.6f))
     }
@@ -71,8 +77,8 @@ fun ClockPad(
         onClick = onTap,
         enabled = enabled,
         shape = AppShapes.card,
-        color = if (isRunning) brand else c.surface,
-        contentColor = if (isRunning) c.onBrand else c.text,
+        color = fill,
+        contentColor = if (isRunning) (if (lowTime) c.onDanger else c.onBrand) else c.text,
         border = border,
         modifier = modifier.semantics { contentDescription = spoken; role = Role.Button },
     ) {
@@ -84,7 +90,7 @@ fun ClockPad(
             Text(playerLabel, style = AppTheme.type.label)
             Text(timeText, style = AppTheme.type.clockHuge, textAlign = TextAlign.Center, maxLines = 1)
             when {
-                lowTime -> Text("LOW TIME", style = AppTheme.type.label, color = if (isRunning) c.onBrand else c.danger)
+                lowTime -> Text("LOW TIME", style = AppTheme.type.label, color = if (isRunning) c.onDanger else c.danger)
                 detail != null -> Text(detail, style = AppTheme.type.caption)
             }
         }
