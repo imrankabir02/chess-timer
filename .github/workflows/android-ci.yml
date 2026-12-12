@@ -38,9 +38,9 @@ jobs:
     - name: Run Unit Tests
       run: |
         if [ -f "./gradlew" ]; then
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest -Proborazzi.test.record=true
         else
-          gradle testDebugUnitTest
+          gradle testDebugUnitTest -Proborazzi.test.record=true
         fi
 
     - name: Build Debug APK
@@ -58,6 +58,14 @@ jobs:
         else
           gradle assembleRelease
         fi
+
+    - name: Upload Screenshots
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: chess-timer-screenshots
+        path: app/build/screenshots/
+        if-no-files-found: ignore
 
     - name: Upload Debug APK
       uses: actions/upload-artifact@v4
