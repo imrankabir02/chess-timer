@@ -166,10 +166,10 @@ fun ChessBoard(
 
             val move = slide.move
             if (sliding && move != null) {
-                val fromX = displayColumn(move.from, flipped) * cellSize
-                val fromY = displayRow(move.from, flipped) * cellSize
-                val toX = displayColumn(move.to, flipped) * cellSize
-                val toY = displayRow(move.to, flipped) * cellSize
+                val fromX = cellSize * displayColumn(move.from, flipped)
+                val fromY = cellSize * displayRow(move.from, flipped)
+                val toX = cellSize * displayColumn(move.to, flipped)
+                val toY = cellSize * displayRow(move.to, flipped)
                 slide.captured?.let { gone ->
                     SlidingPiece(gone, cellSize, tilt, Modifier.offset(toX, toY).alpha(1f - slide.progress.value))
                 }
