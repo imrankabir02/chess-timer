@@ -90,7 +90,8 @@ fun LudoBoardView(
                 .testTag("ludo_board"),
         ) {
             val cell: Dp = minOf(maxWidth, maxHeight) / LudoBoard.GRID
-            Canvas(Modifier.fillMaxSize()) { drawBoard(active, lastCell) }
+            val seated = state.game.players.map { it.color }.toSet()
+            Canvas(Modifier.fillMaxSize()) { drawBoard(active, lastCell, seated) }
 
             val reduced = AppTheme.reducedMotion
             val placements = tokenPlacements(state)
@@ -213,11 +214,11 @@ private fun BoardToken(
 
 // region Board painting
 
-private fun DrawScope.drawBoard(active: LudoColor?, lastCell: Cell?) {
+private fun DrawScope.drawBoard(active: LudoColor?, lastCell: Cell?, seated: Set<LudoColor>) {
     val cell = size.minDimension / LudoBoard.GRID
     val line = cell * 0.04f
 
-    LudoColor.entries.forEach { drawYard(it, cell, isActive = it == active) }
+    LudoColor.entries.forEach { drawYard(it, cell, isActive = it == active, isSeated = it in seated) }
     LudoBoard.track.forEachIndexed { index, position ->
         val starter = LudoColor.entries.firstOrNull { LudoBoard.startIndex(it) == index }
         drawSquare(position, cell, starter?.brand ?: LudoInk.paper, line)
@@ -238,12 +239,13 @@ private fun DrawScope.drawSquare(at: Cell, cell: Float, fill: Color, line: Float
     drawRect(LudoInk.line, topLeft = topLeft, size = Size(cell, cell), style = Stroke(line))
 }
 
-private fun DrawScope.drawYard(color: LudoColor, cell: Float, isActive: Boolean) {
+private fun DrawScope.drawYard(color: LudoColor, cell: Float, isActive: Boolean, isSeated: Boolean) {
     val origin = LudoBoard.yardOrigins.getValue(color)
     val topLeft = Offset(origin.col * cell, origin.row * cell)
     val inset = cell * 0.25f
+    // A colour nobody plays fades back, so the seats in the game stand out.
     drawRoundRect(
-        color.brand,
+        if (isSeated) color.brand else color.brand.copy(alpha = 0.3f),
         topLeft = topLeft + Offset(inset, inset),
         size = Size(cell * 6 - inset * 2, cell * 6 - inset * 2),
         cornerRadius = CornerRadius(cell * 0.6f),
