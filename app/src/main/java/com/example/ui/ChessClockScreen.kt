@@ -280,7 +280,7 @@ private fun TimeControlChip(label: String, onClick: () -> Unit, modifier: Modifi
             .testTag("history_presets_button")
             .semantics { contentDescription = "Time control $label. Change time control" },
     ) {
-        Box(Modifier.padding(horizontal = Spacing.m - Spacing.xs), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(horizontal = Spacing.s), contentAlignment = Alignment.Center) {
             Text(label, style = AppTheme.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
