@@ -77,7 +77,7 @@ import com.example.viewmodel.ChessTimerViewModel
 import java.util.Locale
 
 /** A clock reading under this many milliseconds counts as low time. */
-internal const val LOW_TIME_MS = 10_000L
+internal const val CLOCK_LOW_TIME_MS = 10_000L
 
 /** Everything the clock screen can ask for. Defaults do nothing, which keeps tests short. */
 data class ClockActions(
@@ -126,7 +126,7 @@ fun ChessClockScreen(
     // One buzz when the running clock drops into low time, so the warning is felt as well as seen.
     val haptics = LocalHapticFeedback.current
     val runningLow = state.gameStatus == GameStatus.RUNNING &&
-        state.activePlayer?.let { timeOf(state, it) < LOW_TIME_MS } == true
+        state.activePlayer?.let { timeOf(state, it) < CLOCK_LOW_TIME_MS } == true
     LaunchedEffect(runningLow, state.activePlayer) {
         if (runningLow && state.vibrationEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
@@ -236,7 +236,7 @@ private fun Pad(state: ChessTimerState, player: Player, actions: ClockActions, m
         isRunning = state.gameStatus == GameStatus.RUNNING && state.activePlayer == player,
         onTap = { actions.onTap(player) },
         detail = padDetail(state, player),
-        lowTime = time < LOW_TIME_MS,
+        lowTime = time < CLOCK_LOW_TIME_MS,
         flagged = flagged,
         rotated = player == Player.PLAYER_A,
         enabled = state.gameStatus != GameStatus.FLAG_FALL,
