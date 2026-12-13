@@ -246,20 +246,21 @@ private fun Pad(state: ChessTimerState, player: Player, actions: ClockActions, m
 
 /**
  * The slim bar between the pads: back and the time control on the left, the one main button in
- * the middle, reset and settings on the right. Equal side weights keep the main button centred.
+ * the middle, reset and settings on the right. The groups keep their natural width, so the time
+ * control is never cut short on a small phone with a large font.
  */
 @Composable
 private fun ClockBar(state: ChessTimerState, actions: ClockActions, modifier: Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction(
                 Icons.AutoMirrored.Filled.ArrowBack, "Back to modes", actions.onExit,
                 Modifier.testTag("exit_clock_button"),
             )
-            TimeControlChip(timeControlLabel(state), actions.onOpenPresets, Modifier.weight(1f, fill = false))
+            TimeControlChip(timeControlLabel(state), actions.onOpenPresets, Modifier)
         }
         MainClockButton(state, actions)
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+        Row {
             IconAction(Icons.Filled.Refresh, "Reset clock", actions.onReset, Modifier.testTag("reset_clock_button"))
             IconAction(Icons.Filled.Settings, "Clock settings", actions.onOpenSettings, Modifier.testTag("settings_clock_button"))
         }
