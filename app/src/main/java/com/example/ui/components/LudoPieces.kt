@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.border
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -83,13 +86,28 @@ fun LudoTokenView(
             if (movable) drawCircle(Color.White, radius = r * 0.98f, center = centre, style = Stroke(r * 0.10f))
         }
         if (stack > 1) {
-            Text(
-                "×$stack",
-                style = AppTheme.type.caption,
-                color = Color(0xFF0F1420),
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color.White).padding(horizontal = 4.dp),
-            )
+            // The count scales with the token, so it stays readable on a small fanned-out token too.
+            val badge = maxOf(size * 0.5f, 12.dp)
+            val density = LocalDensity.current
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = badge * 0.3f, y = -badge * 0.3f)
+                    .size(badge)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFF0F1420), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$stack",
+                    color = Color(0xFF0F1420),
+                    fontSize = with(density) { (badge * 0.72f).toSp() },
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = with(density) { (badge * 0.8f).toSp() },
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

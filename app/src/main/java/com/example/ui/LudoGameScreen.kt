@@ -288,8 +288,8 @@ private fun Seat(
     val isActive = state.isOnTurn(color)
     LudoSeatPanel(
         color = color,
-        name = "${color.displayName} · ${seatName(state, color)}",
-        status = seatStatus(state, color),
+        name = color.displayName,
+        status = "${seatName(state, color)} · ${seatStatus(state, color)}",
         isActive = isActive,
         isComputer = player.isBot,
         dieOnStart = dieOnStart,
@@ -489,7 +489,7 @@ fun ColumnScope.LudoResultContent(
                 LudoTokenView(color, size = 24.dp)
                 Spacer(Modifier.width(Spacing.s))
                 Text(
-                    "${color.displayName} · ${if (game.player(color).isBot) "Computer" else "Player"}",
+                    "${color.displayName} · ${resultName(game, setup, color)}",
                     style = AppTheme.type.label,
                     color = c.text,
                     modifier = Modifier.weight(1f),
@@ -505,6 +505,12 @@ fun ColumnScope.LudoResultContent(
     PrimaryButton("Play again", onPlayAgain, icon = Icons.Filled.Refresh, modifier = Modifier.fillMaxWidth().testTag("ludo_result_new_game"))
     SecondaryButton("Review board", onReviewBoard, modifier = Modifier.fillMaxWidth().testTag("ludo_review_board"))
     TextAction("Home", onHome, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("ludo_home_button"))
+}
+
+private fun resultName(game: LudoGame, setup: LudoSetup, color: LudoColor): String = when {
+    game.player(color).isBot -> "Computer"
+    setup.humanCount == 1 -> "You"
+    else -> "Player"
 }
 
 internal fun placeLabel(place: Int): String = when (place) {
