@@ -1,104 +1,67 @@
-@file:OptIn(ExperimentalTextApi::class)
-
 package com.example.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.chess.Move
 import com.example.chess.Piece
 import com.example.chess.PieceColor
-import com.example.chess.PieceType
 import com.example.chess.Position
 import com.example.chess.Square
-import com.example.ui.design.Depth
-import com.example.ui.theme.BoardCheck
-import com.example.ui.theme.BoardDarkSquare
-import com.example.ui.theme.BoardFrameDark
-import com.example.ui.theme.BoardFrameLight
-import com.example.ui.theme.BoardLastMove
-import com.example.ui.theme.BoardLightSquare
-import com.example.ui.theme.BoardMoveHint
-import com.example.ui.theme.BoardPieceOutline
+import com.example.ui.components.ChessPieceIcon
+import com.example.ui.theme.AppShapes
+import com.example.ui.theme.AppTheme
+import com.example.ui.theme.BoardOverlay
+import com.example.ui.theme.BoardTheme
+import com.example.ui.theme.Motion
 
 /**
- * Filled chess glyphs, used for both colours so the two sides have identical silhouettes.
+ * An 8x8 board in the current board theme, with original vector pieces. Squares are addressed with
+ * the engine's own indices, so a tap reports the exact square the rules code understands whichever
+ * way round the board is drawn.
  *
- * Every glyph ends in U+FE0E (variation selector 15), which asks for the plain text form. Without
- * it many Android phones draw the black pawn (U+265F) as a colour emoji, so one piece on the board
- * looks completely different from the rest.
- */
-private val SolidGlyphs = mapOf(
-    PieceType.KING to "♚︎",
-    PieceType.QUEEN to "♛︎",
-    PieceType.ROOK to "♜︎",
-    PieceType.BISHOP to "♝︎",
-    PieceType.KNIGHT to "♞︎",
-    PieceType.PAWN to "♟︎"
-)
-
-/** Outline glyphs, laid over the filled ones to give the pieces a crisp contour. */
-private val OutlineGlyphs = mapOf(
-    PieceType.KING to "♔︎",
-    PieceType.QUEEN to "♕︎",
-    PieceType.ROOK to "♖︎",
-    PieceType.BISHOP to "♗︎",
-    PieceType.KNIGHT to "♘︎",
-    PieceType.PAWN to "♙︎"
-)
-
-private val WhitePieceBrush = Brush.verticalGradient(
-    listOf(Color(0xFFFFFFFF), Color(0xFFF1EEE6), Color(0xFFC9CDD6))
-)
-private val BlackPieceBrush = Brush.verticalGradient(
-    listOf(Color(0xFF5B6273), Color(0xFF23262E), Color(0xFF0A0B0E))
-)
-
-/**
- * An 8x8 board in a raised wooden frame. Squares are addressed with the engine's own indices, so a
- * tap reports the exact square the rules code understands regardless of which way round the board
- * is drawn.
- *
- * With [tilt] above zero the board leans back like a real table seen from a chair, and every piece
- * is turned back up to face you, so the pieces stand on the board instead of lying flat on it.
- * Taps still land on the right square: the tilt is a graphics-layer transform, which Compose
- * inverts when it hit-tests.
+ * With [tilt] above zero ("Board perspective" in Settings) the board leans back like a table seen
+ * from a chair and each piece is turned back up to face you. Taps still land on the right square:
+ * the tilt is a graphics-layer transform, which Compose inverts when it hit-tests.
  */
 @Composable
 fun ChessBoard(
@@ -111,9 +74,31 @@ fun ChessBoard(
     checkSquare: Int = Square.NONE,
     enabled: Boolean = true,
     tilt: Float = 0f,
+    theme: BoardTheme = AppTheme.board,
     onSquareClick: (Int) -> Unit = {}
 ) {
-    val frameShape = RoundedCornerShape(18.dp)
+    // A new move slides its piece from the old square (200ms) while a captured piece fades. Undo,
+    // a restored game and reduced motion jump straight to the new position.
+    val reduced = AppTheme.reducedMotion
+    val shown = remember { ShownPosition() }
+    val before = shown.position
+    val slide = remember(lastMove) {
+        val forward = lastMove != null && before != null && before !== position &&
+            before.pieceAt(lastMove.from) == lastMove.piece && position.pieceAt(lastMove.from) == null
+        MoveSlide(
+            move = if (forward) lastMove else null,
+            captured = if (forward && lastMove != null) before?.pieceAt(lastMove.to) else null,
+            progress = Animatable(if (forward && !reduced) 0f else 1f),
+        )
+    }
+    SideEffect { shown.position = position }
+    LaunchedEffect(slide) {
+        if (slide.progress.value < 1f) {
+            slide.progress.animateTo(1f, tween(Motion.PIECE, easing = FastOutSlowInEasing))
+        }
+    }
+    val sliding = slide.move != null && slide.progress.value < 1f
+
     BoxWithConstraints(
         modifier = modifier
             .graphicsLayer {
@@ -121,25 +106,16 @@ fun ChessBoard(
                 cameraDistance = 18f * density
                 transformOrigin = TransformOrigin(0.5f, 0.62f)
             }
-            .shadow(elevation = 22.dp, shape = frameShape, ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(frameShape)
-            .background(Brush.linearGradient(listOf(BoardFrameLight, BoardFrameDark)))
-            .border(1.5.dp, Depth.Rim, frameShape)
+            .clip(AppShapes.board)
+            .background(theme.frame)
             .testTag("chess_board")
     ) {
-        val frame: Dp = maxWidth * 0.028f
+        val frame: Dp = 4.dp
         val inner: Dp = maxWidth - frame * 2
         val cellSize: Dp = inner / 8
-        val glyphSize = with(LocalDensity.current) { (cellSize * 0.80f).toSp() }
-        val labelSize = with(LocalDensity.current) { (cellSize * 0.17f).toSp() }
+        val labelSize = with(LocalDensity.current) { (cellSize * 0.2f).toSp() }
 
-        Box(
-            modifier = Modifier
-                .padding(frame)
-                .size(inner)
-                .shadow(4.dp, RoundedCornerShape(6.dp))
-                .clip(RoundedCornerShape(6.dp))
-        ) {
+        Box(modifier = Modifier.padding(frame).size(inner).clip(RoundedCornerShape(4.dp))) {
             // The squares are painted in one pass; the grid of boxes above only carries pieces,
             // highlights and taps.
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -149,29 +125,13 @@ fun ChessBoard(
                         val rank = if (flipped) row else 7 - row
                         val file = if (flipped) 7 - column else column
                         val light = Square.isLight(Square.of(file, rank))
-                        val base = if (light) BoardLightSquare else BoardDarkSquare
-                        val topLeft = Offset(column * cell, row * cell)
                         drawRect(
-                            brush = Brush.linearGradient(
-                                listOf(base, lerp(base, Color.Black, 0.14f)),
-                                start = topLeft,
-                                end = Offset(topLeft.x + cell, topLeft.y + cell)
-                            ),
-                            topLeft = topLeft,
+                            color = if (light) theme.light else theme.dark,
+                            topLeft = Offset(column * cell, row * cell),
                             size = Size(cell, cell)
                         )
                     }
                 }
-                // A soft sheen across the whole surface, as if the board were lacquered.
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.10f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.12f)
-                        )
-                    )
-                )
             }
 
             Column {
@@ -185,8 +145,8 @@ fun ChessBoard(
                                 square = square,
                                 piece = position.pieceAt(square),
                                 size = cellSize,
-                                glyphSize = glyphSize,
                                 labelSize = labelSize,
+                                theme = theme,
                                 isSelected = square == selectedSquare,
                                 isTarget = square in legalTargets,
                                 isLastMove = lastMove != null &&
@@ -196,13 +156,68 @@ fun ChessBoard(
                                 fileLabel = if (row == 7) "${'a' + file}" else null,
                                 enabled = enabled,
                                 tilt = tilt,
+                                hidePiece = sliding && square == slide.move?.to,
                                 onClick = { onSquareClick(square) }
                             )
                         }
                     }
                 }
             }
+
+            val move = slide.move
+            if (sliding && move != null) {
+                val fromX = cellSize * displayColumn(move.from, flipped)
+                val fromY = cellSize * displayRow(move.from, flipped)
+                val toX = cellSize * displayColumn(move.to, flipped)
+                val toY = cellSize * displayRow(move.to, flipped)
+                slide.captured?.let { gone ->
+                    SlidingPiece(gone, cellSize, tilt, Modifier.offset(toX, toY).alpha(1f - slide.progress.value))
+                }
+                val moving = position.pieceAt(move.to) ?: move.piece
+                SlidingPiece(
+                    piece = moving,
+                    size = cellSize,
+                    tilt = tilt,
+                    modifier = Modifier.offset {
+                        val p = slide.progress.value
+                        IntOffset(
+                            (fromX + (toX - fromX) * p).roundToPx(),
+                            (fromY + (toY - fromY) * p).roundToPx(),
+                        )
+                    },
+                )
+            }
         }
+    }
+}
+
+/** The position drawn last time, kept outside the snapshot so reading it never recomposes. */
+private class ShownPosition {
+    var position: Position? = null
+}
+
+private class MoveSlide(val move: Move?, val captured: Piece?, val progress: Animatable<Float, AnimationVector1D>)
+
+private fun displayColumn(square: Int, flipped: Boolean): Int =
+    if (flipped) 7 - Square.file(square) else Square.file(square)
+
+private fun displayRow(square: Int, flipped: Boolean): Int =
+    if (flipped) Square.rank(square) else 7 - Square.rank(square)
+
+/** A piece drawn above the squares while it travels; it ignores taps and TalkBack (the square speaks). */
+@Composable
+private fun SlidingPiece(piece: Piece, size: Dp, tilt: Float, modifier: Modifier) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        ChessPieceIcon(
+            type = piece.type,
+            color = piece.color,
+            size = size * 0.86f,
+            modifier = Modifier.graphicsLayer {
+                rotationX = -tilt
+                cameraDistance = 18f * density
+                transformOrigin = TransformOrigin(0.5f, 0.85f)
+            }
+        )
     }
 }
 
@@ -211,8 +226,8 @@ private fun BoardSquare(
     square: Int,
     piece: Piece?,
     size: Dp,
-    glyphSize: TextUnit,
     labelSize: TextUnit,
+    theme: BoardTheme,
     isSelected: Boolean,
     isTarget: Boolean,
     isLastMove: Boolean,
@@ -221,18 +236,23 @@ private fun BoardSquare(
     fileLabel: String?,
     enabled: Boolean,
     tilt: Float,
+    hidePiece: Boolean,
     onClick: () -> Unit
 ) {
     val isLight = Square.isLight(square)
-    val labelColor = if (isLight) BoardDarkSquare else BoardLightSquare
+    // Coordinates: the frame colour on light squares and near-black on dark ones, both at least
+    // 4.5:1 on every board theme.
+    val labelColor = if (isLight) theme.frame else CoordinateInkOnDark
     val description = buildString {
         append(Square.name(square))
         if (piece != null) {
             append(if (piece.color == PieceColor.WHITE) ", white " else ", black ")
             append(piece.type.name.lowercase())
         }
+        if (isCheck) append(", in check")
         if (isSelected) append(", selected")
         if (isTarget) append(", legal move")
+        if (isLastMove) append(", last move")
     }
 
     Box(
@@ -242,20 +262,20 @@ private fun BoardSquare(
             .semantics { contentDescription = description }
             .testTag("square_${Square.name(square)}")
     ) {
-        if (isLastMove) Overlay(BoardLastMove)
+        if (isLastMove) Box(Modifier.matchParentSize().background(BoardOverlay.lastMove))
         if (isCheck) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Brush.radialGradient(listOf(BoardCheck, Color.Transparent)))
+                    .background(Brush.radialGradient(listOf(BoardOverlay.check, BoardOverlay.check.copy(alpha = 0f))))
             )
         }
         if (isSelected) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Depth.Cyan.copy(alpha = 0.28f))
-                    .border(2.dp, Depth.Cyan, RoundedCornerShape(3.dp))
+                    .background(BoardOverlay.selected)
+                    .border(2.dp, AppTheme.colors.blue)
             )
         }
 
@@ -263,29 +283,26 @@ private fun BoardSquare(
             Text(
                 text = it,
                 fontSize = labelSize,
-                fontWeight = FontWeight.Bold,
-                color = labelColor.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 2.dp, top = 1.dp)
+                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 2.dp)
             )
         }
         fileLabel?.let {
             Text(
                 text = it,
                 fontSize = labelSize,
-                fontWeight = FontWeight.Bold,
-                color = labelColor.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 2.dp, bottom = 1.dp)
+                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 2.dp)
             )
         }
 
-        if (piece != null) {
-            PieceGlyph(
-                piece = piece,
-                fontSize = glyphSize,
+        if (piece != null && !hidePiece) {
+            ChessPieceIcon(
+                type = piece.type,
+                color = piece.color,
+                size = size * 0.86f,
                 modifier = Modifier
                     .align(Alignment.Center)
                     // Stand the piece back up against the board's lean, pivoting on its base.
@@ -300,17 +317,12 @@ private fun BoardSquare(
         if (isTarget) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 if (piece == null) {
-                    val r = this.size.minDimension * 0.15f
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.25f),
-                        radius = r,
-                        center = Offset(center.x, center.y + r * 0.25f)
-                    )
-                    drawCircle(color = BoardMoveHint, radius = r)
+                    drawCircle(color = BoardOverlay.hint, radius = this.size.minDimension * 0.16f)
                 } else {
-                    val stroke = this.size.minDimension * 0.08f
+                    // A capture: a ring round the piece instead of a dot under it.
+                    val stroke = this.size.minDimension * 0.09f
                     drawCircle(
-                        color = BoardMoveHint,
+                        color = BoardOverlay.hint,
                         radius = (this.size.minDimension - stroke) / 2f,
                         style = Stroke(width = stroke)
                     )
@@ -320,54 +332,4 @@ private fun BoardSquare(
     }
 }
 
-@Composable
-private fun BoxScope.Overlay(color: Color) {
-    Box(modifier = Modifier.matchParentSize().background(color))
-}
-
-/**
- * A single piece, drawn as a lit, shaded figure: the filled glyph painted with a top-lit gradient,
- * a soft shadow underneath, and the outline glyph stacked on top for a crisp contour.
- */
-@Composable
-fun PieceGlyph(
-    piece: Piece,
-    fontSize: TextUnit,
-    modifier: Modifier = Modifier
-) {
-    val isWhite = piece.color == PieceColor.WHITE
-    val px = with(LocalDensity.current) { fontSize.toPx() }
-    val shadow = Shadow(
-        color = Color.Black.copy(alpha = 0.55f),
-        offset = Offset(0f, px * 0.07f),
-        blurRadius = px * 0.10f
-    )
-    Box(modifier = modifier) {
-        Text(
-            text = SolidGlyphs.getValue(piece.type),
-            style = TextStyle(
-                fontSize = fontSize,
-                brush = if (isWhite) WhitePieceBrush else BlackPieceBrush,
-                shadow = shadow
-            )
-        )
-        Text(
-            text = OutlineGlyphs.getValue(piece.type),
-            style = TextStyle(
-                fontSize = fontSize,
-                color = if (isWhite) BoardPieceOutline else Color.White.copy(alpha = 0.28f)
-            )
-        )
-    }
-}
-
-/** Small inline piece used for the captured-material rows. */
-@Composable
-fun CapturedPieceGlyph(
-    type: PieceType,
-    color: PieceColor,
-    modifier: Modifier = Modifier,
-    fontSize: TextUnit = 14.sp
-) {
-    PieceGlyph(piece = Piece(color, type), fontSize = fontSize, modifier = modifier)
-}
+private val CoordinateInkOnDark = Color(0xFF0F1420)

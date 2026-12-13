@@ -38,9 +38,9 @@ jobs:
     - name: Run Unit Tests
       run: |
         if [ -f "./gradlew" ]; then
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest -Proborazzi.test.record=true
         else
-          gradle testDebugUnitTest
+          gradle testDebugUnitTest -Proborazzi.test.record=true
         fi
 
     - name: Build Debug APK
@@ -58,6 +58,25 @@ jobs:
         else
           gradle assembleRelease
         fi
+
+    - name: Print screenshots for review
+      # The screenshots as a base64 tarball in the log, for reviewers who can read logs but not artifacts.
+      if: github.event_name == 'pull_request'
+      run: |
+        if [ -d app/build/screenshots ]; then
+          tar -czf /tmp/screenshots.tgz -C app/build screenshots
+          echo "SCREENSHOTS-BEGIN"
+          base64 -w 76 /tmp/screenshots.tgz
+          echo "SCREENSHOTS-END"
+        fi
+
+    - name: Upload Screenshots
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: chess-timer-screenshots
+        path: app/build/screenshots/
+        if-no-files-found: ignore
 
     - name: Upload Debug APK
       uses: actions/upload-artifact@v4

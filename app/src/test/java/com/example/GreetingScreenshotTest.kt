@@ -2,10 +2,9 @@ package com.example
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.PlayerClockSegment
-import com.example.model.TimingStyle
-import com.example.model.GameStatus
+import com.example.ui.components.ClockPad
+import com.example.ui.components.PadTone
+import com.example.ui.theme.AppTheme
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -15,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** A single running clock pad. It used to draw the old pad, which the Calm tabletop clock replaced. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel8, sdk = [34])
@@ -25,19 +25,13 @@ class GreetingScreenshotTest {
   @Test
   fun greeting_screenshot() {
     composeTestRule.setContent {
-      MyApplicationTheme {
-        PlayerClockSegment(
-          playerName = "Player One",
-          timeMs = 300000L,
-          moveCount = 5,
-          timingStyle = TimingStyle.INCREMENT,
-          incrementSeconds = 5,
-          delaySeconds = 0,
-          isActive = true,
-          delayBufferMs = 0L,
-          gameStatus = GameStatus.RUNNING,
-          isRotated = false,
-          onTap = {}
+      AppTheme(darkTheme = true) {
+        ClockPad(
+          timeText = "05:00",
+          tone = PadTone.BLUE,
+          isRunning = true,
+          onTap = {},
+          detail = "Moves 5 · +5s",
         )
       }
     }

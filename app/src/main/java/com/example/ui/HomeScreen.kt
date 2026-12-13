@@ -1,15 +1,6 @@
 package com.example.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,270 +14,216 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Casino
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.chess.Piece
 import com.example.chess.PieceColor
-import com.example.chess.PieceType
-import com.example.ui.design.Depth
-import com.example.ui.design.DepthBackground
-import com.example.ui.design.depthSlab
-import com.example.ui.theme.LudoRed
+import com.example.data.SavedChessGame
+import com.example.ludo.LudoColor
+import com.example.ui.components.BoardSwatch
+import com.example.ui.components.IconAction
+import com.example.ui.components.LudoTokenView
+import com.example.ui.components.ModeCard
+import com.example.ui.components.PrimaryButton
+import com.example.ui.theme.AppShapes
+import com.example.ui.theme.AppTheme
+import com.example.ui.theme.Spacing
 
-/** Landing screen: play chess or ludo on the device, or use it as a clock for a real board. */
+/** A game that can be picked up where it stopped. Home shows the Continue card only when one exists. */
+data class ContinueGame(val title: String, val detail: String)
+
+/** The Continue card's words for a saved chess game, such as "Move 14 · Black to move". */
+fun SavedChessGame.summary(): ContinueGame {
+    val title = if (setup.vsComputer) "Chess vs computer (${setup.difficulty.label})" else "Chess, two players"
+    val moveNumber = sanMoves.size / 2 + 1
+    val turn = when {
+        setup.vsComputer && sideToMove == setup.humanColor -> "your move"
+        setup.vsComputer -> "computer to move"
+        sideToMove == PieceColor.WHITE -> "White to move"
+        else -> "Black to move"
+    }
+    val clock = if (timeControl.isUnlimited) "" else " · ${timeControl.label}"
+    return ContinueGame(title, "Move $moveNumber · $turn$clock")
+}
+
+/**
+ * Landing screen in the "Calm tabletop" style: a quiet header, an optional Continue card as the one
+ * primary action, and one large card per mode with a small preview of what it opens.
+ */
 @Composable
 fun HomeScreen(
     onPlayChess: () -> Unit,
     onOpenClock: () -> Unit,
     modifier: Modifier = Modifier,
     onPlayLudo: () -> Unit = {},
-    onPlayNearby: () -> Unit = {}
+    onPlayNearby: () -> Unit = {},
+    continueGame: ContinueGame? = null,
+    onContinue: () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
 ) {
-    DepthBackground(modifier = modifier.fillMaxSize()) {
+    val c = AppTheme.colors
+    Box(
+        modifier = modifier.fillMaxSize().background(c.background),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = Spacing.m, vertical = Spacing.s),
+            verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
-            HeroPieces()
+            Header(onOpenSettings)
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = "GAME TABLE",
-                style = TextStyle(
-                    brush = Brush.verticalGradient(listOf(Depth.TextHigh, Depth.Cyan)),
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 5.sp,
-                    shadow = androidx.compose.ui.graphics.Shadow(
-                        color = Depth.Cyan.copy(alpha = 0.45f),
-                        blurRadius = 24f
-                    )
-                )
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Pull up a chair. Play on this phone, across two phones, or keep time for a real board.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Depth.TextMid,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
+            if (continueGame != null) {
+                ContinueCard(continueGame, onContinue)
+            }
 
             ModeCard(
                 title = "Play chess",
-                subtitle = "Against a friend or the computer, easy to hard",
-                accent = Depth.Cyan,
-                accentDeep = Depth.CyanDeep,
+                subtitle = "A friend or the computer, on this phone",
                 onClick = onPlayChess,
-                testTag = "mode_play_chess"
+                accent = c.blue,
+                modifier = Modifier.testTag("mode_play_chess"),
             ) {
-                PieceGlyph(piece = Piece(PieceColor.WHITE, PieceType.KNIGHT), fontSize = 34.sp)
+                BoardSwatch(Modifier.size(64.dp))
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            TwoPhonesStrip(onClick = onPlayNearby)
-
-            Spacer(modifier = Modifier.height(14.dp))
-
             ModeCard(
-                title = "Play ludo",
-                subtitle = "Two to four seats, computer opponents, captures and safe squares",
-                accent = LudoRed,
-                accentDeep = Depth.CoralDeep,
-                onClick = onPlayLudo,
-                testTag = "mode_play_ludo"
+                title = "Chess on two phones",
+                subtitle = "Sit across from a friend. No internet needed",
+                onClick = onPlayNearby,
+                accent = c.blue,
+                modifier = Modifier.testTag("mode_play_nearby"),
             ) {
-                Icon(Icons.Default.Casino, contentDescription = null, tint = Depth.TextHigh, modifier = Modifier.size(30.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BoardSwatch(Modifier.width(30.dp))
+                    BoardSwatch(Modifier.width(30.dp))
+                }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
+            ModeCard(
+                title = "Ludo",
+                subtitle = "2 to 4 seats, people or computer",
+                onClick = onPlayLudo,
+                accent = c.orange,
+                modifier = Modifier.testTag("mode_play_ludo"),
+            ) {
+                LudoPreview()
+            }
             ModeCard(
                 title = "Chess clock",
-                subtitle = "Two big tap areas for a physical board, with your saved presets",
-                accent = Depth.Violet,
-                accentDeep = Depth.VioletDeep,
+                subtitle = "Keep time for a board on the table",
                 onClick = onOpenClock,
-                testTag = "mode_chess_clock"
+                accent = c.orange,
+                modifier = Modifier.testTag("mode_chess_clock"),
             ) {
-                Icon(Icons.Default.Timer, contentDescription = null, tint = Depth.TextHigh, modifier = Modifier.size(30.dp))
+                ClockPreview()
             }
+            Spacer(Modifier.height(Spacing.s))
         }
     }
 }
 
-/** A king and queen floating gently over a lit disc, like pieces on a display stand. */
 @Composable
-private fun HeroPieces() {
-    val float by rememberInfiniteTransition(label = "hero").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2_600), RepeatMode.Reverse),
-        label = "heroFloat"
-    )
-    Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.height(120.dp)) {
-        // The stand: a flattened glowing disc that the pieces hover over.
-        Box(
-            modifier = Modifier
-                .width(170.dp)
-                .height(34.dp)
-                .graphicsLayer { scaleY = 0.55f }
-                .depthSlab(CircleShape, color = Depth.SlabHigh, elevation = 20.dp, glow = Depth.Cyan)
-        )
-        Row(
-            modifier = Modifier
-                .padding(bottom = 14.dp)
-                .graphicsLayer { translationY = -10f * float * density },
-            verticalAlignment = Alignment.Bottom
-        ) {
-            PieceGlyph(
-                piece = Piece(PieceColor.WHITE, PieceType.KING),
-                fontSize = 74.sp,
-                modifier = Modifier.graphicsLayer { rotationZ = -6f + 3f * float }
-            )
-            PieceGlyph(
-                piece = Piece(PieceColor.BLACK, PieceType.QUEEN),
-                fontSize = 66.sp,
-                modifier = Modifier.graphicsLayer { rotationZ = 6f - 3f * float }
-            )
-        }
-    }
-}
-
-/**
- * A mode as a thick 3D card. Pressing it tips the card back on its bottom edge and lowers it,
- * so it feels like pushing a physical tile into the table.
- */
-@Composable
-private fun ModeCard(
-    title: String,
-    subtitle: String,
-    accent: Color,
-    accentDeep: Color,
-    onClick: () -> Unit,
-    testTag: String,
-    icon: @Composable () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 1f else 0f, tween(120), label = "cardPress")
-    val shape = RoundedCornerShape(24.dp)
-
+private fun Header(onOpenSettings: (() -> Unit)?) {
+    val c = AppTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                rotationX = 10f * press
-                scaleX = 1f - 0.03f * press
-                scaleY = 1f - 0.03f * press
-                transformOrigin = TransformOrigin(0.5f, 1f)
-                cameraDistance = 14f * density
-            }
-            .depthSlab(shape, color = Depth.Slab, elevation = (18f - 12f * press).dp, glow = accent)
-            .border(1.dp, Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), Color.Transparent)), shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(start = Spacing.xs)) {
+            Text(
+                "Game Table",
+                style = AppTheme.type.title,
+                color = c.text,
+                modifier = Modifier.semantics { heading() },
             )
-            .testTag(testTag)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically
+            Text("Pick a game to start", style = AppTheme.type.body, color = c.muted)
+        }
+        if (onOpenSettings != null) {
+            IconAction(
+                Icons.Filled.Settings,
+                contentDescription = "Settings",
+                onClick = onOpenSettings,
+                tint = c.muted,
+                modifier = Modifier.testTag("settings_button"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(game: ContinueGame, onContinue: () -> Unit) {
+    val c = AppTheme.colors
+    Surface(shape = AppShapes.card, color = c.raised, contentColor = c.text, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            Text("Continue game", style = AppTheme.type.label, color = c.blueText)
+            Text(game.title, style = AppTheme.type.heading, color = c.text)
+            Text(game.detail, style = AppTheme.type.caption, color = c.muted)
+            PrimaryButton(
+                text = "Continue",
+                onClick = onContinue,
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                modifier = Modifier.fillMaxWidth().testTag("continue_game_button"),
+            )
+        }
+    }
+}
+
+/** Four tokens in a 2x2 block, one per seat colour, each with its shape mark. */
+@Composable
+private fun LudoPreview() {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.clearAndSetSemantics { },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            LudoTokenView(LudoColor.RED, size = 26.dp)
+            LudoTokenView(LudoColor.GREEN, size = 26.dp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            LudoTokenView(LudoColor.BLUE, size = 26.dp)
+            LudoTokenView(LudoColor.YELLOW, size = 26.dp)
+        }
+    }
+}
+
+/** The clock's two tap areas in miniature: orange on the far side, blue on the near side, dark digits on both. */
+@Composable
+private fun ClockPreview() {
+    val c = AppTheme.colors
+    Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.width(48.dp).clearAndSetSemantics { },
     ) {
         Box(
-            modifier = Modifier
-                .size(58.dp)
-                .depthSlab(RoundedCornerShape(18.dp), color = accentDeep, elevation = 10.dp, glow = accent),
-            contentAlignment = Alignment.Center
+            Modifier.fillMaxWidth().height(28.dp).clip(AppShapes.chip).background(c.orange),
+            contentAlignment = Alignment.Center,
         ) {
-            icon()
+            Text("5:00", style = AppTheme.type.caption, color = c.onBrand, textAlign = TextAlign.Center)
         }
-        Spacer(modifier = Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Depth.TextHigh
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = Depth.TextMid
-            )
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-/** The way into chess across two phones, tucked under the chess card it belongs to. */
-@Composable
-private fun TwoPhonesStrip(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .depthSlab(RoundedCornerShape(16.dp), color = Depth.Deep, elevation = 6.dp, glow = Depth.Mint)
-            .border(1.dp, Depth.Mint.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .testTag("mode_play_nearby")
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Depth.Mint, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Play chess on two phones",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = Depth.TextHigh
-            )
-            Text(
-                text = "Sit across from a friend, each on your own phone. No internet needed.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Depth.TextMid
-            )
+        Box(
+            Modifier.fillMaxWidth().height(28.dp).clip(AppShapes.chip).background(c.blue),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("4:58", style = AppTheme.type.caption, color = c.onBrand, textAlign = TextAlign.Center)
         }
     }
 }

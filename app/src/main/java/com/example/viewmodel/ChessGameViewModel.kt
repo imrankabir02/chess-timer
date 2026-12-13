@@ -18,6 +18,8 @@ import com.example.chess.PieceColor
 import com.example.chess.PieceType
 import com.example.chess.Square
 import com.example.data.AppDatabase
+import com.example.data.ChessGameStore
+import com.example.data.SavedChessGame
 import com.example.data.TimePreset
 import com.example.data.TimePresetRepository
 import com.example.model.ChessGameUiState
@@ -62,6 +64,9 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val db = AppDatabase.getDatabase(application, viewModelScope)
     private val repository = TimePresetRepository(db.timePresetDao())
+
+    /** Where a game on this phone is kept for "Continue game", and the last setup choices. */
+    private val store = ChessGameStore(application)
 
     /** The stored presets, offered as time controls when starting a new game. */
     val timeControls: StateFlow<List<GameTimeControl>> = repository.allPresets
@@ -129,7 +134,78 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
             requestRematch()
             return
         }
+        store.rememberChoice(setup, timeControl)
+        store.clear()
         startGame(timeControl, setup, nearby = null)
+    }
+
+    /** The opponent, level, side and clock chosen for the last game, so the setup sheet opens on them. */
+    fun rememberedChoice(): Pair<ChessSetup, GameTimeControl>? = store.lastChoice()
+
+    /**
+     * Keeps a game on this phone so it can be continued after leaving or closing the app. A game
+     * that is over, not yet started, or played across two phones is not kept.
+     */
+    fun saveForLater() {
+        val current = _state.value
+        if (current.nearby != null) return
+        if (current.isOver || current.game.moveCount == 0) {
+            store.clear()
+            return
+        }
+        store.save(
+            SavedChessGame(
+                setup = current.setup,
+                timeControl = current.timeControl,
+                sanMoves = current.game.history.map { it.san },
+                whiteTimeMs = current.whiteTimeMs,
+                blackTimeMs = current.blackTimeMs,
+                clockHistory = clockHistory.toList(),
+                boardFlipped = current.boardFlipped,
+                autoFlip = current.autoFlip,
+            )
+        )
+    }
+
+    /**
+     * Picks up the saved game. If this screen still holds an unfinished game on this phone, that is
+     * the same game and it is kept as it is. Returns false when there is nothing to continue.
+     */
+    fun continueSavedGame(): Boolean {
+        val current = _state.value
+        if (current.nearby == null && !current.isOver && current.game.moveCount > 0) return true
+        val saved = store.load() ?: return false
+        val game = saved.replay()
+        if (game == null) {
+            store.clear()
+            return false
+        }
+        stopClock()
+        botJob?.cancel()
+        bot = if (saved.setup.vsComputer) ChessBot(saved.setup.difficulty, botRandom) else null
+        clockHistory.clear()
+        clockHistory.addAll(saved.clockHistory.ifEmpty { listOf(saved.whiteTimeMs to saved.blackTimeMs) })
+        _state.update { now ->
+            ChessGameUiState(
+                game = game,
+                setup = saved.setup,
+                timeControl = saved.timeControl,
+                whiteTimeMs = saved.whiteTimeMs,
+                blackTimeMs = saved.blackTimeMs,
+                delayBufferMs = initialDelayFor(saved.timeControl),
+                clockRunning = false,
+                // A timed game comes back paused, so nobody's clock runs before they are ready.
+                clockStarted = game.moveCount > 0,
+                boardFlipped = saved.boardFlipped,
+                autoFlip = saved.autoFlip,
+                soundEnabled = now.soundEnabled,
+                vibrationEnabled = now.vibrationEnabled,
+                setupSeen = true,
+                boardTilt = now.boardTilt
+            )
+        }
+        if (!_state.value.isPaused) startComputerTurnIfNeeded()
+        return true
     }
 
     private fun startGame(
@@ -441,6 +517,7 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
      */
     fun onScreenHidden() {
         if (_state.value.nearby == null) pauseClock()
+        saveForLater()
     }
 
     fun toggleClock() {
@@ -1020,6 +1097,7 @@ class ChessGameViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        saveForLater()
         stopClock()
         botJob?.cancel()
         linkJob?.cancel()

@@ -6,19 +6,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,31 +25,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Handshake
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material.icons.filled.ViewInAr
-import androidx.compose.material.icons.filled.VolumeMute
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,21 +49,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -86,7 +72,6 @@ import com.example.chess.ChessDifficulty
 import com.example.chess.GameEndReason
 import com.example.chess.GameOutcome
 import com.example.chess.GameResult
-import com.example.chess.Piece
 import com.example.chess.PieceColor
 import com.example.chess.PieceType
 import com.example.chess.Square
@@ -102,21 +87,55 @@ import com.example.model.NearbySession
 import com.example.model.PendingPromotion
 import com.example.model.TimingStyle
 import com.example.nearby.NearbyPermissions
-import com.example.ui.design.Depth
-import com.example.ui.design.DepthBackground
-import com.example.ui.design.DepthButton
-import com.example.ui.design.DepthIconButton
-import com.example.ui.design.depthSlab
+import com.example.ui.components.AppBottomSheet
+import com.example.ui.components.AppDialog
+import com.example.ui.components.BannerTone
+import com.example.ui.components.ButtonTone
+import com.example.ui.components.ChessPieceIcon
+import com.example.ui.components.ChoiceChips
+import com.example.ui.components.DialogMessage
+import com.example.ui.components.DialogTitle
+import com.example.ui.components.IconAction
+import com.example.ui.components.LabeledAction
+import com.example.ui.components.MoveStrip
+import com.example.ui.components.PlayerBar
+import com.example.ui.components.PrimaryButton
+import com.example.ui.components.SecondaryButton
+import com.example.ui.components.SheetLabel
+import com.example.ui.components.StatusBanner
+import com.example.ui.components.SwitchRow
+import com.example.ui.components.TextAction
+import com.example.ui.components.pieceLabel
+import com.example.ui.theme.AppShapes
+import com.example.ui.theme.AppTheme
+import com.example.ui.theme.Spacing
 import com.example.viewmodel.ChessGameViewModel
 
-private val LowTimeRed = Depth.Coral
+/** What a player can ask of the chess screen. Kept in one place so previews can pass no-ops. */
+data class ChessActions(
+    val onExit: () -> Unit = {},
+    val onSquare: (Int) -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onFlip: () -> Unit = {},
+    val onDraw: () -> Unit = {},
+    val onMore: () -> Unit = {},
+    val onTogglePause: () -> Unit = {},
+    val onDismissNotice: () -> Unit = {},
+)
 
-/** The full over-the-board experience: two clocks, a real board and the rules in between. */
+/**
+ * A game of chess on this phone, against a friend, the computer or a nearby phone.
+ *
+ * [openSetup] opens on the setup sheet (Home's "Play chess"), [resume] picks up the saved game
+ * (Home's "Continue"), and [startWithNearby] opens the setup on the two-phones choice.
+ */
 @Composable
 fun ChessGameScreen(
     viewModel: ChessGameViewModel,
     modifier: Modifier = Modifier,
     startWithNearby: Boolean = false,
+    openSetup: Boolean = false,
+    resume: Boolean = false,
     onExit: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
@@ -125,6 +144,7 @@ fun ChessGameScreen(
 
     var showNewGame by remember { mutableStateOf(false) }
     var newGameOnNearby by remember { mutableStateOf(startWithNearby) }
+    var showMore by remember { mutableStateOf(false) }
     var showResignConfirm by remember { mutableStateOf(false) }
     var showDrawConfirm by remember { mutableStateOf(false) }
     var showPermissionHelp by remember { mutableStateOf(false) }
@@ -151,13 +171,21 @@ fun ChessGameScreen(
         }
     }
 
-    // Ask who is playing before the first game rather than dropping straight into a default one.
-    // Opening from "Play on two phones" goes straight to that choice.
+    // Continue goes straight back to the board. Otherwise the setup sheet comes first: from "Play
+    // chess", from "Chess on two phones", or before the very first game.
+    // Runs once per visit, not again when the phone is rotated mid-game.
+    var entryHandled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (!state.setupSeen || (startWithNearby && state.nearby == null)) showNewGame = true
+        if (entryHandled) return@LaunchedEffect
+        entryHandled = true
+        val resumed = resume && viewModel.continueSavedGame()
+        if (!resumed && (openSetup || !state.setupSeen || (startWithNearby && state.nearby == null))) {
+            showNewGame = true
+        }
     }
 
-    // A game on this phone pauses when you leave it, so nobody's clock runs while they can't see it.
+    // A game on this phone pauses (and is saved) when you leave it, so nobody's clock runs while
+    // they can't see it.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onScreenHidden() }
     DisposableEffect(Unit) {
         onDispose { viewModel.onScreenHidden() }
@@ -175,100 +203,37 @@ fun ChessGameScreen(
         if (state.nearby?.phase != NearbyPhase.DISCONNECTED) lostDialogDismissed = false
     }
 
-    // With the board fixed, two players sit opposite each other, so the far panel is upside down.
-    // With auto-flip the device is passed around, and against the computer or a nearby phone there
-    // is only one person at this phone, so everything should read upright.
-    val topColor = if (state.boardFlipped) PieceColor.WHITE else PieceColor.BLACK
-    val bottomColor = topColor.opposite
-    val farPanelFacesAway = !state.autoFlip && !state.vsComputer && state.nearby == null
-    val accent = if (state.isNearbyGame) Depth.Mint else Depth.Violet
+    ChessGameContent(
+        state = state,
+        modifier = modifier,
+        actions = ChessActions(
+            onExit = onExit,
+            onSquare = { viewModel.onSquareTapped(it) },
+            onUndo = { viewModel.undo() },
+            onFlip = { viewModel.flipBoard() },
+            onDraw = { showDrawConfirm = true },
+            onMore = { showMore = true },
+            onTogglePause = { viewModel.toggleClock() },
+            onDismissNotice = { viewModel.dismissNotice() },
+        ),
+    )
 
-    // The top bar stays at the top and the controls at the bottom; the board and its two player
-    // bars sit in the middle of the space between them. On a screen too short to fit everything
-    // the spacers shrink to nothing and the whole column scrolls.
-    DepthBackground(modifier = modifier.fillMaxSize(), accent = accent) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            val screenHeight = maxHeight
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(min = screenHeight)
-                    .padding(horizontal = 12.dp)
-            ) {
-                GameTopBar(
-                    state = state,
-                    onExit = onExit,
-                    onToggleSound = { viewModel.toggleSound() },
-                    onNewGame = {
-                        if (state.nearby != null) viewModel.requestRematch() else showNewGame = true
-                    }
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                PlayerBar(
-                    color = topColor,
-                    state = state,
-                    rotated = farPanelFacesAway,
-                    modifier = Modifier.testTag("player_bar_top")
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                ChessBoard(
-                    position = state.position,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f),
-                    flipped = state.boardFlipped,
-                    selectedSquare = state.selectedSquare,
-                    legalTargets = state.legalTargets,
-                    lastMove = state.game.lastMove,
-                    checkSquare = if (state.game.isCheck) {
-                        state.position.kingSquare(state.sideToMove)
-                    } else {
-                        Square.NONE
-                    },
-                    enabled = state.boardEnabled,
-                    tilt = if (state.boardTilt) BOARD_TILT_DEGREES else 0f,
-                    onSquareClick = { viewModel.onSquareTapped(it) }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                MoveTicker(
-                    state = state,
-                    onDismissNotice = { viewModel.dismissNotice() },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                PlayerBar(
-                    color = bottomColor,
-                    state = state,
-                    rotated = false,
-                    modifier = Modifier.testTag("player_bar_bottom")
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                GameControlBar(
-                    state = state,
-                    onUndo = { viewModel.undo() },
-                    onToggleClock = { viewModel.toggleClock() },
-                    onFlip = { viewModel.flipBoard() },
-                    onToggleTilt = { viewModel.toggleBoardTilt() },
-                    onOfferDraw = { showDrawConfirm = true },
-                    onResign = { showResignConfirm = true }
-                )
-            }
+    if (showMore) {
+        AppBottomSheet(title = "Game", onDismiss = { showMore = false }) {
+            MoreSheetContent(
+                state = state,
+                onNewGame = {
+                    showMore = false
+                    if (state.nearby != null) viewModel.requestRematch() else showNewGame = true
+                },
+                onResign = {
+                    showMore = false
+                    showResignConfirm = true
+                },
+                onToggleSound = { viewModel.toggleSound() },
+                onToggleAutoFlip = { viewModel.toggleAutoFlip() },
+                onTogglePerspective = { viewModel.toggleBoardTilt() },
+            )
         }
     }
 
@@ -281,50 +246,61 @@ fun ChessGameScreen(
     }
 
     if (showNewGame) {
-        NewGameDialog(
-            timeControls = timeControls,
-            currentTimeControl = state.timeControl,
-            currentSetup = state.setup,
-            startOnNearby = newGameOnNearby,
-            autoFlip = state.autoFlip,
-            onToggleAutoFlip = { viewModel.toggleAutoFlip() },
-            onStart = { timeControl, setup ->
-                viewModel.newGame(timeControl, setup)
-                showNewGame = false
-                newGameOnNearby = false
-            },
-            onHostNearby = { timeControl, side ->
-                showNewGame = false
-                newGameOnNearby = false
-                viewModel.markSetupSeen()
-                withNearbyPermissions { viewModel.hostNearby(timeControl, side) }
-            },
-            onJoinNearby = {
-                showNewGame = false
-                newGameOnNearby = false
-                viewModel.markSetupSeen()
-                withNearbyPermissions { viewModel.joinNearby() }
-            },
+        val remembered = remember { viewModel.rememberedChoice() }
+        AppBottomSheet(
+            title = "New game",
             onDismiss = {
                 showNewGame = false
                 newGameOnNearby = false
                 viewModel.markSetupSeen()
-            }
-        )
+            },
+        ) {
+            ChessSetupContent(
+                timeControls = timeControls,
+                initialTimeControl = remembered?.second ?: state.timeControl,
+                initialSetup = remembered?.first ?: state.setup,
+                startOnNearby = newGameOnNearby,
+                autoFlip = state.autoFlip,
+                onToggleAutoFlip = { viewModel.toggleAutoFlip() },
+                onStart = { timeControl, setup ->
+                    viewModel.newGame(timeControl, setup)
+                    showNewGame = false
+                    newGameOnNearby = false
+                },
+                onHostNearby = { timeControl, side ->
+                    showNewGame = false
+                    newGameOnNearby = false
+                    viewModel.markSetupSeen()
+                    withNearbyPermissions { viewModel.hostNearby(timeControl, side) }
+                },
+                onJoinNearby = {
+                    showNewGame = false
+                    newGameOnNearby = false
+                    viewModel.markSetupSeen()
+                    withNearbyPermissions { viewModel.joinNearby() }
+                },
+            )
+        }
     }
 
     val nearby = state.nearby
     if (nearby != null && !nearby.inGame) {
-        NearbyLobbyDialog(
-            session = nearby,
-            onConnect = { viewModel.connectTo(it) },
-            onRetry = {
-                viewModel.leaveNearby()
-                newGameOnNearby = true
-                showNewGame = true
-            },
-            onCancel = { viewModel.leaveNearby() }
-        )
+        AppBottomSheet(
+            title = nearbyTitle(nearby),
+            onDismiss = { viewModel.leaveNearby() },
+            titleTestTag = "nearby_title",
+        ) {
+            NearbyLobbyContent(
+                session = nearby,
+                onConnect = { viewModel.connectTo(it) },
+                onRetry = {
+                    viewModel.leaveNearby()
+                    newGameOnNearby = true
+                    showNewGame = true
+                },
+                onCancel = { viewModel.leaveNearby() }
+            )
+        }
     } else if (nearby != null && nearby.phase == NearbyPhase.DISCONNECTED && !lostDialogDismissed) {
         ConfirmDialog(
             title = "Connection lost",
@@ -383,7 +359,7 @@ fun ChessGameScreen(
             title = if (state.vsComputer || state.isNearbyGame) "Offer a draw?" else "Agree a draw?",
             message = when {
                 state.isNearbyGame -> "$opponent gets the offer on their phone."
-                state.vsComputer -> "The computer will take a look at the position and decide."
+                state.vsComputer -> "The computer will look at the position and decide."
                 else -> "Both players agree to split the point."
             },
             confirmLabel = if (state.vsComputer || state.isNearbyGame) "Offer" else "Draw",
@@ -397,527 +373,641 @@ fun ChessGameScreen(
 
     val result = state.game.result
     if (result != null && !state.resultDismissed) {
-        GameOverDialog(
-            result = result,
-            state = state,
-            onNewGame = {
-                viewModel.dismissResult()
-                if (state.nearby != null) viewModel.requestRematch() else viewModel.newGame()
-            },
-            onReviewBoard = { viewModel.dismissResult() }
-        )
+        AppDialog(onDismiss = { viewModel.dismissResult() }) {
+            GameOverContent(
+                result = result,
+                state = state,
+                onRematch = {
+                    viewModel.dismissResult()
+                    if (state.nearby != null) viewModel.requestRematch() else viewModel.newGame()
+                },
+                onReviewBoard = { viewModel.dismissResult() },
+                onHome = {
+                    viewModel.dismissResult()
+                    onExit()
+                },
+            )
+        }
     }
 }
 
-/** How far back the 3D board leans, in degrees. Enough to read as depth, not enough to distort. */
-private const val BOARD_TILT_DEGREES = 16f
+/** How far back the board leans with "Board perspective" on, in degrees. */
+private const val BOARD_TILT_DEGREES = 14f
+
+/** Below this a clock is shown as low on time. */
+private const val LOW_TIME_MS = 30_000L
+
+/**
+ * The board screen itself, with no view model: a slim top bar, the two player bars around an
+ * edge-to-edge board, a one-line move list and four actions.
+ */
+@Composable
+fun ChessGameContent(
+    state: ChessGameUiState,
+    modifier: Modifier = Modifier,
+    actions: ChessActions = ChessActions(),
+) {
+    val c = AppTheme.colors
+    // With the board fixed, two players sit opposite each other, so the far bar is upside down.
+    // With auto-flip the phone is passed round, and against the computer or a nearby phone there is
+    // only one person at this phone, so everything reads upright.
+    val topColor = if (state.boardFlipped) PieceColor.WHITE else PieceColor.BLACK
+    val bottomColor = topColor.opposite
+    val farBarFacesAway = !state.autoFlip && !state.vsComputer && state.nearby == null
+    val canPause = state.nearby == null && !state.timeControl.isUnlimited && state.clockStarted && !state.isOver
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(c.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val screenHeight = maxHeight
+        // The top bar stays at the top and the actions at the bottom; the board and its bars sit in
+        // the middle. On a screen too short for everything the column scrolls.
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = screenHeight),
+        ) {
+            GameTopBar(state, onExit = actions.onExit)
+
+            Spacer(Modifier.weight(1f))
+
+            Column(
+                Modifier.padding(horizontal = Spacing.s),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                SeatBar(
+                    color = topColor,
+                    state = state,
+                    onPause = null,
+                    modifier = Modifier
+                        .then(if (farBarFacesAway) Modifier.rotate(180f) else Modifier)
+                        .testTag("player_bar_top"),
+                )
+
+                ChessBoard(
+                    position = state.position,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                    flipped = state.boardFlipped,
+                    selectedSquare = state.selectedSquare,
+                    legalTargets = state.legalTargets,
+                    lastMove = state.game.lastMove,
+                    checkSquare = if (state.game.isCheck) {
+                        state.position.kingSquare(state.sideToMove)
+                    } else {
+                        Square.NONE
+                    },
+                    enabled = state.boardEnabled,
+                    tilt = if (state.boardTilt) BOARD_TILT_DEGREES else 0f,
+                    onSquareClick = actions.onSquare,
+                )
+
+                MoveLine(state, onDismissNotice = actions.onDismissNotice)
+
+                SeatBar(
+                    color = bottomColor,
+                    state = state,
+                    onPause = if (canPause) actions.onTogglePause else null,
+                    modifier = Modifier.testTag("player_bar_bottom"),
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            ActionRow(state, actions)
+        }
+    }
+}
 
 @Composable
-private fun GameTopBar(
-    state: ChessGameUiState,
-    onExit: () -> Unit,
-    onToggleSound: () -> Unit,
-    onNewGame: () -> Unit
-) {
+private fun GameTopBar(state: ChessGameUiState, onExit: () -> Unit) {
+    val c = AppTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        DepthIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
+        IconAction(
+            Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = "Back to modes",
             onClick = onExit,
-            size = 42.dp,
-            round = true,
-            testTag = "exit_game_button"
+            modifier = Modifier.testTag("exit_game_button"),
         )
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(horizontal = Spacing.xs)) {
             Text(
                 text = state.statusLine(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Depth.TextHigh,
+                style = AppTheme.type.heading,
+                color = c.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("game_status_text")
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("game_status_text"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.nearby != null) {
-                    Icon(
-                        imageVector = Icons.Default.Bluetooth,
-                        contentDescription = null,
-                        tint = Depth.Mint,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = c.blueText, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(Spacing.xs))
                 }
                 Text(
-                    text = "${state.describeSeats()} · ${state.timeControl.describe()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Depth.TextLow,
+                    text = "${state.describeSeats()} · ${state.timeControl.label}",
+                    style = AppTheme.type.caption,
+                    color = c.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("game_setup_text")
+                    modifier = Modifier.testTag("game_setup_text"),
                 )
             }
         }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        DepthIconButton(
-            icon = if (state.soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeMute,
-            contentDescription = if (state.soundEnabled) "Turn sound off" else "Turn sound on",
-            onClick = onToggleSound,
-            size = 42.dp,
-            round = true,
-            testTag = "game_sound_button"
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        DepthIconButton(
-            icon = Icons.Default.Refresh,
-            contentDescription = if (state.nearby != null) "Ask for another game" else "New game",
-            onClick = onNewGame,
-            enabled = state.nearby == null || state.isNearbyGame,
-            size = 42.dp,
-            round = true,
-            testTag = "new_game_button"
-        )
     }
 }
 
+/** One player's bar: name, captures, clock, and (on the near side) pause. */
 @Composable
-private fun PlayerBar(
+private fun SeatBar(
     color: PieceColor,
     state: ChessGameUiState,
-    rotated: Boolean,
-    modifier: Modifier = Modifier
+    onPause: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val isToMove = !state.isOver && state.sideToMove == color
     val timeMs = state.timeFor(color)
-    val isLowOnTime = !state.timeControl.isUnlimited && timeMs < 30_000L
-    val accent = when {
-        isLowOnTime && isToMove -> Depth.Coral
-        isToMove -> Depth.Cyan
-        else -> Depth.TextLow
+    val timed = !state.timeControl.isUnlimited
+    PlayerBar(
+        name = state.seatName(color),
+        pieceColor = color,
+        isActive = isToMove,
+        clockText = if (timed) formatChessClockTime(timeMs) else null,
+        captured = state.capturedBy(color),
+        materialLead = state.materialLead(color),
+        lowTime = timed && timeMs < LOW_TIME_MS,
+        isComputer = state.isComputer(color),
+        thinking = state.computerThinking && isToMove && state.isComputer(color),
+        onPause = onPause,
+        paused = state.isPaused,
+        clockTestTag = "clock_${color.name.lowercase()}",
+        pauseTestTag = "pause_button",
+        modifier = modifier,
+    )
+}
+
+/** The move list in one line, or a short notice in its place when there is something to say. */
+@Composable
+private fun MoveLine(state: ChessGameUiState, onDismissNotice: () -> Unit) {
+    val notice = state.notice
+    when {
+        notice != null -> StatusBanner(
+            text = notice,
+            tone = BannerTone.INFO,
+            actionLabel = "OK",
+            onAction = onDismissNotice,
+            modifier = Modifier.testTag("game_notice"),
+        )
+        state.isPaused -> StatusBanner(
+            text = "Paused. Tap play on your clock to go on.",
+            tone = BannerTone.WARNING,
+        )
+        else -> MoveStrip(
+            moves = state.game.history.map { it.san },
+            emptyText = state.openingHint(),
+            modifier = Modifier.testTag("move_list"),
+        )
     }
-    val shape = RoundedCornerShape(20.dp)
+}
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .depthSlab(
-                shape = shape,
-                color = if (isToMove) Depth.SlabHigh else Depth.Slab,
-                elevation = if (isToMove) 16.dp else 6.dp,
-                glow = if (isToMove) accent else Color.Black
-            )
-            .border(
-                width = if (isToMove) 1.5.dp else 0.dp,
-                color = if (isToMove) accent.copy(alpha = 0.7f) else Color.Transparent,
-                shape = shape
-            )
+/** Undo, Flip, Draw and More. Resign and the rest live behind More; pause sits by the clock. */
+@Composable
+private fun ActionRow(state: ChessGameUiState, actions: ChessActions) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s, vertical = Spacing.s),
+        horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        val content = @Composable {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // A small sculpted pawn in the player's colour stands in for an avatar.
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .depthSlab(
-                            shape = CircleShape,
-                            color = if (color == PieceColor.WHITE) Color(0xFFE9E4D8) else Color(0xFF2A2D38),
-                            elevation = 4.dp
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PieceGlyph(piece = Piece(color, PieceType.PAWN), fontSize = 24.sp)
-                }
-                Spacer(modifier = Modifier.width(12.dp))
+        LabeledAction(
+            label = "Undo",
+            icon = Icons.AutoMirrored.Filled.Undo,
+            onClick = actions.onUndo,
+            // Take-backs need both players at one phone, so a nearby game has none.
+            enabled = state.canUndo,
+            modifier = Modifier.weight(1f).testTag("undo_button"),
+        )
+        LabeledAction(
+            label = "Flip",
+            icon = Icons.Filled.SwapVert,
+            onClick = actions.onFlip,
+            modifier = Modifier.weight(1f).testTag("flip_board_button"),
+        )
+        LabeledAction(
+            label = "Draw",
+            icon = Icons.Filled.Handshake,
+            onClick = actions.onDraw,
+            enabled = !state.isOver && !state.computerThinking &&
+                (state.nearby == null || state.boardEnabled || state.isRemoteTurn),
+            modifier = Modifier.weight(1f).testTag("draw_button"),
+        )
+        LabeledAction(
+            label = "More",
+            icon = Icons.Filled.MoreHoriz,
+            onClick = actions.onMore,
+            modifier = Modifier.weight(1f).testTag("more_button"),
+        )
+    }
+}
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = state.seatName(color),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
-                            ),
-                            color = if (isToMove) Depth.TextHigh else Depth.TextMid,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (state.isComputer(color)) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            SeatBadge(
-                                label = state.setup.difficulty.label.uppercase(),
-                                thinking = state.computerThinking && isToMove,
-                                modifier = Modifier.testTag("computer_badge_${color.name.lowercase()}")
-                            )
-                        }
-                        val lead = state.materialLead(color)
-                        if (lead > 0) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "+$lead",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
-                                ),
-                                color = Depth.Gold
-                            )
-                        }
+/** Everything that is not needed every move: new game, resign and the game's switches. */
+@Composable
+fun ColumnScope.MoreSheetContent(
+    state: ChessGameUiState,
+    onNewGame: () -> Unit,
+    onResign: () -> Unit,
+    onToggleSound: () -> Unit,
+    onToggleAutoFlip: () -> Unit,
+    onTogglePerspective: () -> Unit,
+) {
+    SecondaryButton(
+        text = if (state.nearby != null) "Ask for another game" else "New game",
+        onClick = onNewGame,
+        icon = Icons.Filled.Refresh,
+        enabled = state.nearby == null || state.isNearbyGame,
+        modifier = Modifier.fillMaxWidth().testTag("new_game_button"),
+    )
+    PrimaryButton(
+        text = "Resign",
+        onClick = onResign,
+        icon = Icons.Filled.Flag,
+        tone = ButtonTone.DANGER,
+        enabled = !state.isOver && (state.nearby == null || state.isNearbyGame),
+        modifier = Modifier.fillMaxWidth().testTag("resign_button"),
+    )
+    SwitchRow(
+        title = "Sound",
+        checked = state.soundEnabled,
+        onCheckedChange = { onToggleSound() },
+        testTag = "game_sound_button",
+    )
+    // Passing the phone round is a two-player idea; there is nobody to pass it to otherwise.
+    if (!state.vsComputer && state.nearby == null) {
+        SwitchRow(
+            title = "Rotate board each move",
+            hint = "For passing one phone back and forth",
+            checked = state.autoFlip,
+            onCheckedChange = { onToggleAutoFlip() },
+            testTag = "auto_flip_switch",
+        )
+    }
+    SwitchRow(
+        title = "Board perspective",
+        hint = "Lean the board back like a real table",
+        checked = state.boardTilt,
+        onCheckedChange = { onTogglePerspective() },
+        testTag = "tilt_board_button",
+    )
+}
+
+/** Opponent, level, colour and clock in one sheet. It opens on the choices from last time. */
+@Composable
+fun ColumnScope.ChessSetupContent(
+    timeControls: List<GameTimeControl>,
+    initialTimeControl: GameTimeControl,
+    initialSetup: ChessSetup,
+    startOnNearby: Boolean,
+    autoFlip: Boolean,
+    onToggleAutoFlip: () -> Unit,
+    onStart: (GameTimeControl, ChessSetup) -> Unit,
+    onHostNearby: (GameTimeControl, ChessSide) -> Unit,
+    onJoinNearby: () -> Unit,
+) {
+    val c = AppTheme.colors
+    var time by remember { mutableStateOf(initialTimeControl) }
+    var setup by remember { mutableStateOf(initialSetup) }
+    var nearby by remember { mutableStateOf(startOnNearby) }
+
+    val opponent = if (nearby) SetupOpponent.NEARBY else if (setup.vsComputer) SetupOpponent.COMPUTER else SetupOpponent.HUMAN
+    SheetLabel("Opponent")
+    ChoiceChips(
+        options = SetupOpponent.entries,
+        selected = opponent,
+        label = { it.label },
+        onSelect = {
+            nearby = it == SetupOpponent.NEARBY
+            if (it != SetupOpponent.NEARBY) {
+                setup = setup.copy(opponent = if (it == SetupOpponent.COMPUTER) ChessOpponent.COMPUTER else ChessOpponent.HUMAN)
+            }
+        },
+        testTagFor = { it.tag },
+    )
+    if (nearby) {
+        Text(
+            "Play a friend on their own phone, sitting nearby. No internet needed. One of you hosts, the other joins.",
+            style = AppTheme.type.caption,
+            color = c.muted,
+        )
+    }
+
+    if (setup.vsComputer && !nearby) {
+        SheetLabel("Level")
+        ChoiceChips(
+            options = ChessDifficulty.entries,
+            selected = setup.difficulty,
+            label = { it.label },
+            onSelect = { setup = setup.copy(difficulty = it) },
+            testTagFor = { "difficulty_${it.name.lowercase()}" },
+        )
+        Text(
+            setup.difficulty.blurb,
+            style = AppTheme.type.caption,
+            color = c.muted,
+            modifier = Modifier.testTag("difficulty_blurb"),
+        )
+    }
+
+    if (setup.vsComputer || nearby) {
+        SheetLabel(if (nearby) "If you host, you play" else "You play")
+        ChoiceChips(
+            options = ChessSide.entries,
+            selected = setup.side,
+            label = { it.label },
+            onSelect = { setup = setup.copy(side = it) },
+            testTagFor = { "side_${it.name.lowercase()}" },
+        )
+    }
+
+    SheetLabel(if (nearby) "If you host, the clock is" else "Time")
+    ChoiceChips(
+        options = timeControls,
+        selected = timeControls.firstOrNull { it.label == time.label && it.initialTimeMs == time.initialTimeMs } ?: time,
+        label = { it.label },
+        onSelect = { time = it },
+        testTagFor = { "time_${it.label.lowercase().replace(' ', '_')}" },
+    )
+    Text(time.describe(), style = AppTheme.type.caption, color = c.muted)
+
+    if (!setup.vsComputer && !nearby) {
+        SwitchRow(
+            title = "Rotate board each move",
+            hint = "For passing one phone back and forth",
+            checked = autoFlip,
+            onCheckedChange = { onToggleAutoFlip() },
+            testTag = "auto_flip_switch",
+        )
+    }
+
+    if (nearby) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            SecondaryButton(
+                text = "Join a game",
+                onClick = onJoinNearby,
+                modifier = Modifier.weight(1f).testTag("join_nearby_button"),
+            )
+            PrimaryButton(
+                text = "Host",
+                onClick = { onHostNearby(time, setup.side) },
+                modifier = Modifier.weight(1f).testTag("host_nearby_button"),
+            )
+        }
+    } else {
+        PrimaryButton(
+            text = "Start game",
+            onClick = { onStart(time, setup) },
+            modifier = Modifier.fillMaxWidth().testTag("start_game_button"),
+        )
+    }
+}
+
+/** The opponent choices in the setup sheet; "Two phones" is not a [ChessOpponent] of its own. */
+private enum class SetupOpponent(val label: String, val tag: String) {
+    HUMAN("Friend", "opponent_human"),
+    COMPUTER("Computer", "opponent_computer"),
+    NEARBY("Two phones", "opponent_nearby"),
+}
+
+internal fun nearbyTitle(session: NearbySession): String = when {
+    session.phase == NearbyPhase.DISCONNECTED -> "Not connected"
+    session.phase == NearbyPhase.CONNECTING -> "Connecting to ${session.opponentLabel}"
+    session.phase == NearbyPhase.CONNECTED -> "Connected"
+    session.role == NearbyRole.HOST -> "Waiting for a friend"
+    else -> "Games nearby"
+}
+
+/**
+ * Finding and connecting to the other phone: three numbered steps with the current one marked, then
+ * the waiting, error or retry state underneath.
+ */
+@Composable
+fun ColumnScope.NearbyLobbyContent(
+    session: NearbySession,
+    onConnect: (NearbyPeer) -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val c = AppTheme.colors
+    val step = when {
+        session.phase == NearbyPhase.CONNECTING || session.phase == NearbyPhase.CONNECTED -> 3
+        session.role == NearbyRole.GUEST && session.peers.isNotEmpty() -> 2
+        else -> 1
+    }
+    val steps = if (session.role == NearbyRole.HOST) {
+        listOf(
+            "Keep this screen open",
+            "On the other phone, open Chess on two phones and tap Join a game",
+            "Check that both phones show the same code",
+        )
+    } else {
+        listOf(
+            "Ask your friend to tap Host on their phone",
+            "Pick their phone from the list",
+            "Check that both phones show the same code",
+        )
+    }
+    if (session.phase != NearbyPhase.DISCONNECTED) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            steps.forEachIndexed { index, text ->
+                LobbyStep(number = index + 1, text = text, state = when {
+                    index + 1 < step -> StepState.DONE
+                    index + 1 == step -> StepState.CURRENT
+                    else -> StepState.LATER
+                })
+            }
+        }
+    }
+
+    session.message?.let { message ->
+        StatusBanner(
+            text = message,
+            tone = if (session.phase == NearbyPhase.DISCONNECTED) BannerTone.OFFLINE else BannerTone.WARNING,
+            modifier = Modifier.testTag("nearby_message"),
+        )
+    }
+
+    when {
+        session.phase == NearbyPhase.CONNECTING && session.authDigits != null -> {
+            Surface(shape = AppShapes.card, color = c.raised, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = session.authDigits,
+                    style = AppTheme.type.clock,
+                    color = c.text,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(vertical = Spacing.m)
+                        .semantics { contentDescription = "Code ${session.authDigits.toList().joinToString(" ")}" },
+                )
+            }
+        }
+        session.phase == NearbyPhase.SEARCHING && session.role == NearbyRole.GUEST && session.peers.isNotEmpty() -> {
+            session.peers.forEach { peer ->
+                Surface(
+                    onClick = { onConnect(peer) },
+                    shape = AppShapes.control,
+                    color = c.raised,
+                    contentColor = c.text,
+                    modifier = Modifier.fillMaxWidth().testTag("nearby_peer"),
+                ) {
+                    Row(
+                        Modifier.heightIn(min = 56.dp).padding(horizontal = Spacing.m),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChessPieceIcon(PieceType.KNIGHT, PieceColor.WHITE, size = 28.dp)
+                        Spacer(Modifier.width(Spacing.m))
+                        Text(peer.name, style = AppTheme.type.body, modifier = Modifier.weight(1f))
+                        Text("Join", style = AppTheme.type.label, color = c.blueText)
                     }
-                    CapturedRow(captured = state.capturedBy(color), color = color.opposite)
-                }
-
-                // The clock face sits in its own recessed well, like a display set into the panel.
-                Box(
-                    modifier = Modifier
-                        .background(Depth.Ink.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (state.timeControl.isUnlimited) "∞" else formatChessClockTime(timeMs),
-                        fontSize = if (state.timeControl.isUnlimited) 24.sp else 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = when {
-                            state.timeControl.isUnlimited -> Depth.TextLow
-                            isLowOnTime -> LowTimeRed
-                            isToMove -> Depth.TextHigh
-                            else -> Depth.TextMid
-                        },
-                        modifier = Modifier.testTag("clock_${color.name.lowercase()}")
-                    )
                 }
             }
         }
-
-        if (rotated) {
-            Box(modifier = Modifier.fillMaxWidth().rotate(180f)) { content() }
-        } else {
-            content()
+        session.phase == NearbyPhase.DISCONNECTED -> Unit
+        else -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = c.blue, strokeWidth = 3.dp, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(Spacing.m))
+                Text(
+                    text = if (session.role == NearbyRole.HOST) "Visible to phones nearby" else "Searching…",
+                    style = AppTheme.type.body,
+                    color = c.muted,
+                )
+            }
         }
     }
-}
 
-/** The little "CPU · HARD" tag on a computer seat, which pulses while it is working. */
-@Composable
-private fun SeatBadge(label: String, thinking: Boolean, modifier: Modifier = Modifier) {
-    // The animation only exists while it is thinking, so an idle badge costs nothing to keep on screen.
-    val alpha = if (thinking) {
-        val pulse by rememberInfiniteTransition(label = "seat_badge").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.35f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 650),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "seat_badge_alpha"
-        )
-        pulse
-    } else {
-        1f
-    }
-    Box(
-        modifier = modifier
-            .background(Depth.Violet.copy(alpha = 0.2f * alpha), RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 1.dp)
-    ) {
-        Text(
-            text = "CPU · $label",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            fontSize = 9.sp,
-            color = Depth.Violet.copy(alpha = alpha)
+    if (session.phase == NearbyPhase.DISCONNECTED) {
+        PrimaryButton(
+            text = "Try again",
+            onClick = onRetry,
+            icon = Icons.Filled.Refresh,
+            modifier = Modifier.fillMaxWidth().testTag("nearby_retry"),
         )
     }
+    TextAction(
+        text = "Cancel",
+        onClick = onCancel,
+        modifier = Modifier.align(Alignment.End).testTag("nearby_cancel"),
+    )
 }
 
+private enum class StepState { DONE, CURRENT, LATER }
+
 @Composable
-private fun CapturedRow(captured: List<PieceType>, color: PieceColor) {
-    if (captured.isEmpty()) {
-        Text(
-            text = "No captures yet",
-            style = MaterialTheme.typography.bodySmall,
-            color = Depth.TextLow.copy(alpha = 0.7f)
-        )
-        return
+private fun LobbyStep(number: Int, text: String, state: StepState) {
+    val c = AppTheme.colors
+    val (fill, ink) = when (state) {
+        StepState.DONE -> c.success to c.onBrand
+        StepState.CURRENT -> c.blue to c.onBrand
+        StepState.LATER -> c.raised to c.muted
+    }
+    val spoken = when (state) {
+        StepState.DONE -> "done"
+        StepState.CURRENT -> "now"
+        StepState.LATER -> "next"
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.heightIn(min = 18.dp)
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "Step $number, $spoken: $text" },
     ) {
-        captured.take(12).forEach { type ->
-            CapturedPieceGlyph(
-                type = type,
-                color = color,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(end = 1.dp)
-            )
+        Box(
+            Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(fill),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(if (state == StepState.DONE) "✓" else "$number", style = AppTheme.type.label, color = ink)
         }
+        Spacer(Modifier.width(Spacing.m))
+        Text(
+            text,
+            style = AppTheme.type.body,
+            color = if (state == StepState.LATER) c.muted else c.text,
+        )
     }
 }
 
+/** The end of a game: who won and how, then Rematch, Review board or Home. */
 @Composable
-private fun MoveTicker(
+fun ColumnScope.GameOverContent(
+    result: GameResult,
     state: ChessGameUiState,
-    onDismissNotice: () -> Unit,
-    modifier: Modifier = Modifier
+    onRematch: () -> Unit,
+    onReviewBoard: () -> Unit,
+    onHome: () -> Unit,
 ) {
-    val pairs = state.game.movePairs()
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(pairs.size) {
-        if (pairs.isNotEmpty()) listState.animateScrollToItem(pairs.size - 1)
+    val c = AppTheme.colors
+    val nearby = state.nearby
+    val winner = result.winner
+    val headline = when {
+        winner == null -> result.headline()
+        state.isNearbyGame -> if (winner == nearby?.localColor) "You win" else "${nearby?.opponentLabel} wins"
+        state.vsComputer -> if (winner == state.setup.humanColor) "You win" else "The computer wins"
+        else -> result.headline()
     }
-
-    Box(
-        modifier = modifier
-            .height(36.dp)
-            .depthSlab(RoundedCornerShape(12.dp), color = Depth.Deep, elevation = 4.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val notice = state.notice
-        if (notice != null) {
-            Text(
-                text = notice,
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Depth.Gold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClickLabel = "Dismiss") { onDismissNotice() }
-                    .padding(horizontal = 12.dp)
-                    .testTag("game_notice")
-            )
-        } else if (pairs.isEmpty()) {
-            Text(
-                text = state.openingHint(),
-                style = MaterialTheme.typography.bodySmall,
-                color = Depth.TextLow,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-        } else {
-            LazyRow(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .testTag("move_list"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(pairs) { index, (number, white, black) ->
-                    val latest = index == pairs.lastIndex
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "$number.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Depth.TextLow
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = white,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = if (latest && black == null) Depth.Cyan else Depth.TextHigh
-                        )
-                        if (black != null) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = black,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (latest) Depth.Cyan else Depth.TextHigh
-                            )
-                        }
-                    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.raised),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (winner != null) {
+                ChessPieceIcon(PieceType.KING, winner, size = 52.dp)
+            } else {
+                Row {
+                    ChessPieceIcon(PieceType.KING, PieceColor.WHITE, size = 32.dp)
+                    ChessPieceIcon(PieceType.KING, PieceColor.BLACK, size = 32.dp)
                 }
             }
         }
     }
-}
-
-@Composable
-private fun GameControlBar(
-    state: ChessGameUiState,
-    onUndo: () -> Unit,
-    onToggleClock: () -> Unit,
-    onFlip: () -> Unit,
-    onToggleTilt: () -> Unit,
-    onOfferDraw: () -> Unit,
-    onResign: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Take-backs and pauses need both players at one phone, so a nearby game has neither.
-        if (state.nearby == null) {
-            SquareIconButton(
-                onClick = onUndo,
-                enabled = state.canUndo,
-                testTag = "undo_button"
-            ) {
-                Icon(Icons.Default.Undo, contentDescription = "Take back a move")
-            }
-
-            SquareIconButton(
-                onClick = onToggleClock,
-                enabled = !state.timeControl.isUnlimited && state.clockStarted && !state.isOver,
-                testTag = "pause_button"
-            ) {
-                Icon(
-                    imageVector = if (state.clockRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (state.clockRunning) "Pause clock" else "Resume clock"
-                )
-            }
-        }
-
-        SquareIconButton(onClick = onFlip, testTag = "flip_board_button") {
-            Icon(Icons.Default.SwapVert, contentDescription = "Flip board")
-        }
-
-        DepthIconButton(
-            icon = Icons.Default.ViewInAr,
-            contentDescription = if (state.boardTilt) "Show the board flat" else "Show the board in 3D",
-            onClick = onToggleTilt,
-            color = if (state.boardTilt) Depth.CyanDeep else Depth.SlabHigh,
-            tint = if (state.boardTilt) Depth.TextHigh else Depth.Violet,
-            testTag = "tilt_board_button"
-        )
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        DepthButton(
-            onClick = onOfferDraw,
-            enabled = !state.isOver && !state.computerThinking &&
-                (state.nearby == null || state.boardEnabled || state.isRemoteTurn),
-            color = Depth.SlabHigh,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-            testTag = "draw_button"
-        ) {
-            Text(
-                text = if (state.vsComputer || state.isNearbyGame) "Offer draw" else "Draw",
-                fontWeight = FontWeight.Bold,
-                color = Depth.Violet,
-                fontSize = 14.sp
-            )
-        }
-
-        DepthButton(
-            onClick = onResign,
-            enabled = !state.isOver && (state.nearby == null || state.isNearbyGame),
-            color = Depth.CoralDeep,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-            testTag = "resign_button"
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Flag,
-                    contentDescription = null,
-                    tint = Depth.TextHigh,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Resign", fontWeight = FontWeight.Bold, color = Depth.TextHigh, fontSize = 14.sp)
-            }
-        }
+    Text(
+        text = headline,
+        style = AppTheme.type.title,
+        color = c.text,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().testTag("game_over_headline"),
+    )
+    Text(
+        text = "${result.scoreLine} · ${result.detail()}",
+        style = AppTheme.type.body,
+        color = c.muted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (nearby?.rematchOffered == true) {
+        StatusBanner(text = "${nearby.opponentLabel} wants another game.", tone = BannerTone.SUCCESS)
     }
-}
-
-/** A square 3D toolbar key around any icon. Shared with the ludo screen. */
-@Composable
-internal fun SquareIconButton(
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    testTag: String,
-    content: @Composable () -> Unit
-) {
-    DepthButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(width = 46.dp, height = 50.dp),
-        shape = RoundedCornerShape(14.dp),
-        depth = 4.dp,
-        contentPadding = PaddingValues(0.dp),
-        testTag = testTag
-    ) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.material3.LocalContentColor provides
-                    if (enabled) Depth.Violet else Depth.TextLow
-            ) {
-                content()
-            }
-        }
-    }
-}
-
-/** The main action of a dialog: a bright 3D key. */
-@Composable
-internal fun PrimaryKey(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    color: Color = Depth.CyanDeep,
-    enabled: Boolean = true,
-    testTag: String? = null
-) {
-    DepthButton(
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        color = color,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        testTag = testTag
-    ) {
-        Text(label, fontWeight = FontWeight.Bold, color = Depth.TextHigh, textAlign = TextAlign.Center)
-    }
-}
-
-/** A quiet secondary action next to a [PrimaryKey]. */
-@Composable
-internal fun QuietAction(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String? = null
-) {
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = Depth.TextMid, fontWeight = FontWeight.SemiBold)
-    }
+    PrimaryButton(
+        text = "Rematch",
+        onClick = onRematch,
+        icon = Icons.Filled.Refresh,
+        enabled = nearby == null || nearby.phase == NearbyPhase.CONNECTED,
+        modifier = Modifier.fillMaxWidth().testTag("game_over_new_game"),
+    )
+    SecondaryButton(
+        text = "Review board",
+        onClick = onReviewBoard,
+        modifier = Modifier.fillMaxWidth().testTag("review_board_button"),
+    )
+    TextAction(
+        text = "Home",
+        onClick = onHome,
+        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("home_button"),
+    )
 }
 
 @Composable
@@ -926,426 +1016,28 @@ private fun PromotionDialog(
     onPick: (PieceType) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        DialogCard {
-            Text(
-                text = "Promote to",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "${pending.color.displayName} pawn reaches ${Square.name(pending.to)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Depth.TextMid
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    PieceType.QUEEN,
-                    PieceType.ROOK,
-                    PieceType.BISHOP,
-                    PieceType.KNIGHT
-                ).forEach { type ->
-                    DepthButton(
-                        onClick = { onPick(type) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(0.9f),
-                        color = Depth.SlabHigh,
-                        contentPadding = PaddingValues(0.dp),
-                        testTag = "promote_${type.name.lowercase()}"
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            PieceGlyph(piece = Piece(pending.color, type), fontSize = 38.sp)
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                QuietAction(label = "Cancel", onClick = onDismiss)
-            }
-        }
-    }
-}
-
-@Composable
-private fun NewGameDialog(
-    timeControls: List<GameTimeControl>,
-    currentTimeControl: GameTimeControl,
-    currentSetup: ChessSetup,
-    startOnNearby: Boolean,
-    autoFlip: Boolean,
-    onToggleAutoFlip: () -> Unit,
-    onStart: (GameTimeControl, ChessSetup) -> Unit,
-    onHostNearby: (GameTimeControl, ChessSide) -> Unit,
-    onJoinNearby: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selected by remember { mutableStateOf(currentTimeControl) }
-    var setup by remember { mutableStateOf(currentSetup) }
-    var nearby by remember { mutableStateOf(startOnNearby) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        DialogCard {
-            Text(
-                text = "New game",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Who is playing, and on what clock.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Depth.TextMid
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Everything below the heading scrolls as one, so the dialog fits a short screen even
-            // with the computer options showing.
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                SectionLabel("Opponent")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+    val c = AppTheme.colors
+    AppDialog(onDismiss = onDismiss) {
+        DialogTitle("Promote to")
+        DialogMessage("${pending.color.displayName} pawn reaches ${Square.name(pending.to)}")
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            listOf(PieceType.QUEEN, PieceType.ROOK, PieceType.BISHOP, PieceType.KNIGHT).forEach { type ->
+                Surface(
+                    onClick = { onPick(type) },
+                    shape = AppShapes.control,
+                    color = c.raised,
+                    modifier = Modifier
+                        .weight(1f)
+                        .aspectRatio(0.9f)
+                        .testTag("promote_${type.name.lowercase()}"),
                 ) {
-                    ChessOpponent.entries.forEach { option ->
-                        ChoiceChip(
-                            label = if (option == ChessOpponent.HUMAN) "One phone" else "Computer",
-                            selected = !nearby && setup.opponent == option,
-                            onClick = {
-                                nearby = false
-                                setup = setup.copy(opponent = option)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("opponent_${option.name.lowercase()}")
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        ChessPieceIcon(type, pending.color, size = 48.dp, contentDescription = pieceLabel(type, pending.color))
                     }
-                    ChoiceChip(
-                        label = "Two phones",
-                        selected = nearby,
-                        onClick = { nearby = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("opponent_nearby")
-                    )
-                }
-
-                if (nearby) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Play a friend on their own phone, sitting nearby. The phones find each " +
-                            "other over Bluetooth and Wi-Fi, with no internet needed. One of you hosts, " +
-                            "the other joins.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Depth.TextMid
-                    )
-                }
-
-                if (setup.vsComputer && !nearby) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SectionLabel("Difficulty")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ChessDifficulty.entries.forEach { level ->
-                            ChoiceChip(
-                                label = level.label,
-                                selected = setup.difficulty == level,
-                                onClick = { setup = setup.copy(difficulty = level) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("difficulty_${level.name.lowercase()}")
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = setup.difficulty.blurb,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Depth.TextLow,
-                        modifier = Modifier.testTag("difficulty_blurb")
-                    )
-                }
-
-                if (setup.vsComputer || nearby) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SectionLabel(if (nearby) "If you host, you play" else "You play")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ChessSide.entries.forEach { side ->
-                            ChoiceChip(
-                                label = side.label,
-                                selected = setup.side == side,
-                                onClick = { setup = setup.copy(side = side) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("side_${side.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                SectionLabel(if (nearby) "If you host, the clock is" else "Time control")
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    timeControls.forEach { control ->
-                        val isSelected = control.label == selected.label &&
-                            control.initialTimeMs == selected.initialTimeMs
-                        val rowShape = RoundedCornerShape(14.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .depthSlab(
-                                    shape = rowShape,
-                                    color = if (isSelected) Depth.VioletDeep else Depth.Slab,
-                                    elevation = if (isSelected) 8.dp else 2.dp,
-                                    glow = if (isSelected) Depth.Violet else Color.Black
-                                )
-                                .border(
-                                    1.dp,
-                                    if (isSelected) Depth.Violet else Color.Transparent,
-                                    rowShape
-                                )
-                                .clickable { selected = control }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = control.label,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = Depth.TextHigh
-                                )
-                                Text(
-                                    text = control.describe(),
-                                    fontSize = 12.sp,
-                                    color = Depth.TextMid
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Passing the phone round is a two-player idea; there is nobody to pass it to here.
-                if (!setup.vsComputer && !nearby) {
-                    HorizontalDivider(
-                        color = Color.White.copy(alpha = 0.1f),
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Rotate board each move",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "For passing one phone back and forth",
-                                fontSize = 11.sp,
-                                color = Depth.TextLow
-                            )
-                        }
-                        Switch(
-                            checked = autoFlip,
-                            onCheckedChange = { onToggleAutoFlip() },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Depth.TextHigh,
-                                checkedTrackColor = Depth.CyanDeep
-                            ),
-                            modifier = Modifier.testTag("auto_flip_switch")
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            if (nearby) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PrimaryKey(
-                        label = "Join a game",
-                        onClick = onJoinNearby,
-                        color = Depth.SlabHigh,
-                        modifier = Modifier.weight(1f),
-                        testTag = "join_nearby_button"
-                    )
-                    PrimaryKey(
-                        label = "Host",
-                        onClick = { onHostNearby(selected, setup.side) },
-                        modifier = Modifier.weight(1f),
-                        testTag = "host_nearby_button"
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    QuietAction(label = "Cancel", onClick = onDismiss)
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    QuietAction(label = "Cancel", onClick = onDismiss)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PrimaryKey(
-                        label = "Start",
-                        onClick = { onStart(selected, setup) },
-                        testTag = "start_game_button"
-                    )
                 }
             }
         }
-    }
-}
-
-/** Finding and connecting to the other phone, before a nearby game starts. */
-@Composable
-private fun NearbyLobbyDialog(
-    session: NearbySession,
-    onConnect: (NearbyPeer) -> Unit,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Dialog(onDismissRequest = onCancel) {
-        DialogCard {
-            val title = when {
-                session.phase == NearbyPhase.DISCONNECTED -> "Not connected"
-                session.phase == NearbyPhase.CONNECTING -> "Connecting to ${session.opponentLabel}"
-                session.phase == NearbyPhase.CONNECTED -> "Connected"
-                session.role == NearbyRole.HOST -> "Waiting for a friend"
-                else -> "Games nearby"
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Depth.Mint)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.testTag("nearby_title")
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val explanation = when {
-                session.phase == NearbyPhase.DISCONNECTED -> null
-                session.phase == NearbyPhase.CONNECTING ->
-                    "Check that both phones show the same code."
-                session.role == NearbyRole.HOST ->
-                    "On the other phone, open Play chess, choose Two phones and tap Join a game. " +
-                        "Keep this screen open."
-                else -> "Ask your friend to tap Host on their phone. Their game shows up here."
-            }
-            if (explanation != null) {
-                Text(explanation, style = MaterialTheme.typography.bodyMedium, color = Depth.TextMid)
-            }
-
-            session.message?.let { message ->
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Depth.Gold,
-                    modifier = Modifier.testTag("nearby_message")
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            when {
-                session.phase == NearbyPhase.CONNECTING && session.authDigits != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .depthSlab(RoundedCornerShape(16.dp), color = Depth.Deep),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = session.authDigits,
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 6.sp,
-                            color = Depth.Mint,
-                            modifier = Modifier.padding(vertical = 14.dp)
-                        )
-                    }
-                }
-                session.phase == NearbyPhase.SEARCHING && session.role == NearbyRole.GUEST &&
-                    session.peers.isNotEmpty() -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        session.peers.forEach { peer ->
-                            DepthButton(
-                                onClick = { onConnect(peer) },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = Depth.SlabHigh,
-                                testTag = "nearby_peer"
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    PieceGlyph(Piece(PieceColor.WHITE, PieceType.KNIGHT), fontSize = 24.sp)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = peer.name,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Depth.TextHigh,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text("Join", color = Depth.Mint, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-                session.phase == NearbyPhase.DISCONNECTED -> Unit
-                else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            color = Depth.Mint,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (session.role == NearbyRole.HOST) "Visible to phones nearby" else "Searching…",
-                            color = Depth.TextMid
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                QuietAction(label = "Cancel", onClick = onCancel, testTag = "nearby_cancel")
-                if (session.phase == NearbyPhase.DISCONNECTED) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PrimaryKey(label = "Try again", onClick = onRetry, testTag = "nearby_retry")
-                }
-            }
-        }
+        TextAction("Cancel", onClick = onDismiss, modifier = Modifier.align(Alignment.End))
     }
 }
 
@@ -1360,104 +1052,33 @@ private fun ResignDialog(
     onDismiss: () -> Unit
 ) {
     val own = state.localResignColor
-    Dialog(onDismissRequest = onDismiss) {
-        DialogCard {
-            Text(
-                text = if (own != null) "Resign?" else "Who resigns?",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+    AppDialog(onDismiss = onDismiss) {
+        DialogTitle(if (own != null) "Resign?" else "Who resigns?")
+        DialogMessage(
+            when {
+                state.isNearbyGame -> "${state.nearby?.opponentLabel} wins the game."
+                own != null -> "You resign and the computer takes the point."
+                else -> "The other player takes the point."
+            }
+        )
+        if (own != null) {
+            PrimaryButton(
+                text = "Resign",
+                onClick = { onResign(own) },
+                tone = ButtonTone.DANGER,
+                modifier = Modifier.fillMaxWidth().testTag("confirm_button"),
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = when {
-                    state.isNearbyGame -> "${state.nearby?.opponentLabel} wins the game."
-                    own != null -> "You resign and the computer takes the point."
-                    else -> "The other player takes the point."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Depth.TextMid
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            if (own != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    QuietAction(label = "Cancel", onClick = onDismiss)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PrimaryKey(
-                        label = "Resign",
-                        onClick = { onResign(own) },
-                        color = Depth.CoralDeep,
-                        testTag = "confirm_button"
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PieceColor.entries.forEach { color ->
-                        PrimaryKey(
-                            label = "${color.displayName} resigns",
-                            onClick = { onResign(color) },
-                            color = Depth.CoralDeep,
-                            modifier = Modifier.weight(1f),
-                            testTag = "resign_${color.name.lowercase()}"
-                        )
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    QuietAction(label = "Cancel", onClick = onDismiss)
-                }
+        } else {
+            PieceColor.entries.forEach { color ->
+                PrimaryButton(
+                    text = "${color.displayName} resigns",
+                    onClick = { onResign(color) },
+                    tone = ButtonTone.DANGER,
+                    modifier = Modifier.fillMaxWidth().testTag("resign_${color.name.lowercase()}"),
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.4.sp
-        ),
-        color = Depth.TextLow,
-        modifier = Modifier.padding(bottom = 6.dp)
-    )
-}
-
-/** One option in a row of mutually exclusive choices: a key that stays pressed when chosen. */
-@Composable
-private fun ChoiceChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier = modifier
-            .depthSlab(
-                shape = shape,
-                color = if (selected) Depth.VioletDeep else Depth.Slab,
-                elevation = if (selected) 1.dp else 5.dp,
-                glow = if (selected) Depth.Violet else Color.Black
-            )
-            .border(1.dp, if (selected) Depth.Violet else Color.Transparent, shape)
-            .clickable { onClick() }
-            .padding(vertical = 11.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Depth.TextHigh else Depth.TextMid
-        )
+        TextAction("Cancel", onClick = onDismiss, modifier = Modifier.align(Alignment.End))
     }
 }
 
@@ -1470,128 +1091,19 @@ private fun ConfirmDialog(
     onDismiss: () -> Unit,
     dismissLabel: String = "Cancel"
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        DialogCard {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Depth.TextMid
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                QuietAction(label = dismissLabel, onClick = onDismiss, testTag = "dismiss_button")
-                Spacer(modifier = Modifier.width(8.dp))
-                PrimaryKey(label = confirmLabel, onClick = onConfirm, testTag = "confirm_button")
-            }
-        }
-    }
-}
-
-@Composable
-private fun GameOverDialog(
-    result: GameResult,
-    state: ChessGameUiState,
-    onNewGame: () -> Unit,
-    onReviewBoard: () -> Unit
-) {
-    val nearby = state.nearby
-    val winner = result.winner
-    val headline = when {
-        winner == null -> result.headline()
-        state.isNearbyGame -> if (winner == nearby?.localColor) "You win!" else "${nearby?.opponentLabel} wins"
-        state.vsComputer -> if (winner == state.setup.humanColor) "You win!" else "The computer wins"
-        else -> result.headline()
-    }
-    Dialog(onDismissRequest = onReviewBoard) {
-        DialogCard {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .depthSlab(
-                            CircleShape,
-                            color = if (winner == null) Depth.SlabHigh else Depth.GoldDeep,
-                            elevation = 18.dp,
-                            glow = if (winner == null) Depth.Violet else Depth.Gold
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PieceGlyph(
-                        piece = Piece(winner ?: PieceColor.WHITE, PieceType.KING),
-                        fontSize = 46.sp
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = headline,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                color = if (winner == null) Depth.Violet else Depth.Gold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("game_over_headline")
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "${result.scoreLine} · ${result.detail()}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Depth.TextMid,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (nearby?.rematchOffered == true) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "${nearby.opponentLabel} wants another game.",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Depth.Mint,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Spacer(modifier = Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                QuietAction(label = "Review board", onClick = onReviewBoard)
-                Spacer(modifier = Modifier.width(8.dp))
-                PrimaryKey(
-                    label = if (nearby != null) "Play again" else "New game",
-                    onClick = onNewGame,
-                    enabled = nearby == null || nearby.phase == NearbyPhase.CONNECTED,
-                    testTag = "game_over_new_game"
-                )
-            }
-        }
-    }
-}
-
-/** Shared dialog shell for the game screens: a floating 3D panel. */
-@Composable
-internal fun DialogCard(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 16.dp)
-            .depthSlab(RoundedCornerShape(26.dp), color = Depth.Slab, elevation = 24.dp)
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides Depth.TextHigh
-        ) {
-            Column(modifier = Modifier.padding(22.dp)) { content() }
-        }
+    AppDialog(onDismiss = onDismiss) {
+        DialogTitle(title)
+        DialogMessage(message)
+        PrimaryButton(
+            text = confirmLabel,
+            onClick = onConfirm,
+            modifier = Modifier.fillMaxWidth().testTag("confirm_button"),
+        )
+        SecondaryButton(
+            text = dismissLabel,
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth().testTag("dismiss_button"),
+        )
     }
 }
 
