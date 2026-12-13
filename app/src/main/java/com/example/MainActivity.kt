@@ -99,11 +99,13 @@ class MainActivity : ComponentActivity() {
 
           AppScreen.CLOCK -> {
             val timerViewModel: ChessTimerViewModel = viewModel()
-            ChessClockScreen(
-                viewModel = timerViewModel,
-                modifier = Modifier.fillMaxSize(),
-                onExit = { screen = AppScreen.HOME }
-            )
+            AppTheme(darkTheme = isSystemInDarkTheme()) {
+                ChessClockScreen(
+                    viewModel = timerViewModel,
+                    modifier = Modifier.fillMaxSize(),
+                    onExit = { screen = AppScreen.HOME }
+                )
+            }
           }
         }
       }
