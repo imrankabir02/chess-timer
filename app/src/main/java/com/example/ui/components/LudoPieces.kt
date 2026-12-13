@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -76,7 +78,7 @@ fun LudoTokenView(
                 radius = r * 0.88f, center = centre,
             )
             drawCircle(darken(style.color, 0.45f), radius = r * 0.88f, center = centre, style = Stroke(r * 0.08f))
-            drawMark(style.shape, centre, r * 0.36f, Color.White)
+            drawMark(style.shape, centre, r * 0.36f, markInk(style.color))
             drawCircle(Color.White.copy(alpha = 0.35f), radius = r * 0.18f, center = centre - Offset(r * 0.38f, r * 0.42f))
             if (movable) drawCircle(Color.White, radius = r * 0.98f, center = centre, style = Stroke(r * 0.10f))
         }
@@ -142,8 +144,8 @@ fun LudoDie(
         modifier = modifier.size(maxOf(size, Spacing.touch)).rotate(wobble)
             .semantics { contentDescription = spoken; this.role = Role.Button },
     ) {
-        Canvas(Modifier.padding(size * 0.18f)) {
-            val face = value ?: 0
+        val face = value ?: 0
+        Canvas(Modifier.padding(size * 0.18f).testTag("dice_face_$face")) {
             val s = this.size.minDimension
             val pip = s * 0.11f
             fun dot(x: Float, y: Float) = drawCircle(Color(0xFF141A26), pip, Offset(x * s, y * s))
@@ -157,8 +159,9 @@ fun LudoDie(
 }
 
 /**
- * One seat's corner panel: colour mark, name and status, with a slot for the die. Only the seat
- * whose turn it is gets a raised fill, a coloured outline and the words "Your turn".
+ * One seat's corner panel: colour name, who plays it and a short status, with a slot for the die
+ * on the outer side ([dieOnStart] for the left-hand corners). Only the seat whose turn it is gets
+ * a raised fill, a coloured outline and the die, so the turn is obvious from across the table.
  */
 @Composable
 fun LudoSeatPanel(
@@ -168,6 +171,7 @@ fun LudoSeatPanel(
     isActive: Boolean,
     modifier: Modifier = Modifier,
     isComputer: Boolean = false,
+    dieOnStart: Boolean = false,
     die: @Composable () -> Unit = {},
 ) {
     val c = AppTheme.colors
@@ -191,20 +195,25 @@ fun LudoSeatPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
-            LudoTokenView(color, size = 24.dp)
+            if (isActive && dieOnStart) die()
+            // The die carries the seat colour while it is shown, so the mark steps aside for it.
+            if (!isActive) LudoTokenView(color, size = 24.dp)
             Column(Modifier.weight(1f)) {
                 Text(name, style = AppTheme.type.label, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (isActive) "Your turn" else status,
+                    status,
                     style = AppTheme.type.caption,
                     color = if (isActive) c.text else c.muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isActive) die()
+            if (isActive && !dieOnStart) die()
         }
     }
 }
+
+/** White marks on dark seats, a dark mark on yellow, so the shape always stands out. */
+fun markInk(seat: Color): Color = if (seat.luminance() > 0.45f) Color(0xFF1A2133) else Color.White
 
 private fun lerpWhite(c: Color, t: Float) = Color(c.red + (1 - c.red) * t, c.green + (1 - c.green) * t, c.blue + (1 - c.blue) * t, c.alpha)
 private fun darken(c: Color, t: Float) = Color(c.red * (1 - t), c.green * (1 - t), c.blue * (1 - t), c.alpha)

@@ -38,11 +38,12 @@ fun StatusBanner(
     text: String,
     modifier: Modifier = Modifier,
     tone: BannerTone = BannerTone.INFO,
+    icon: ImageVector? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
     val c = AppTheme.colors
-    val (accent, icon) = toneStyle(tone)
+    val (accent, toneIcon) = toneStyle(tone)
     Surface(
         shape = AppShapes.control,
         color = c.surface,
@@ -53,7 +54,7 @@ fun StatusBanner(
             modifier = Modifier.heightIn(min = Spacing.touch).padding(start = Spacing.m, end = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            Icon(icon ?: toneIcon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(Spacing.s))
             Text(text, style = AppTheme.type.label, modifier = Modifier.weight(1f).padding(vertical = Spacing.s))
             if (actionLabel != null && onAction != null) {

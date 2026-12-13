@@ -1,41 +1,23 @@
 package com.example.ui
 
-import com.example.ui.theme.BoardFrameDark
-
-import com.example.ui.theme.BoardFrameLight
-
-import androidx.compose.ui.graphics.lerp
-
-import androidx.compose.ui.graphics.Brush
-
-import androidx.compose.ui.draw.drawBehind
-
-import androidx.compose.ui.draw.shadow
-
-import androidx.compose.foundation.layout.padding
-
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -47,285 +29,261 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ludo.BoardPoint
+import com.example.ludo.Cell
 import com.example.ludo.LudoBoard
 import com.example.ludo.LudoColor
 import com.example.ludo.LudoToken
 import com.example.model.LudoUiState
-import com.example.ui.theme.LudoBlue
-import com.example.ui.theme.LudoBoardCream
-import com.example.ui.theme.LudoGreen
-import com.example.ui.theme.LudoPathBorder
-import com.example.ui.theme.LudoPathCell
-import com.example.ui.theme.LudoRed
-import com.example.ui.theme.LudoStarTint
-import com.example.ui.theme.LudoYellow
+import com.example.ui.components.LudoTokenView
+import com.example.ui.theme.AppShapes
+import com.example.ui.theme.AppTheme
+import com.example.ui.theme.BoardOverlay
+import com.example.ui.theme.Motion
+import com.example.ui.theme.style
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The brand colour of each seat. */
+/** The seat colour, from the shared Ludo palette. */
 val LudoColor.brand: Color
-    get() = when (this) {
-        LudoColor.RED -> LudoRed
-        LudoColor.GREEN -> LudoGreen
-        LudoColor.YELLOW -> LudoYellow
-        LudoColor.BLUE -> LudoBlue
-    }
+    get() = style().color
+
+/** The quiet board colours: a warm paper base, soft lines, and seat colours only where they mean something. */
+private object LudoInk {
+    val frame = Color(0xFF3A3F4E)
+    val paper = Color(0xFFF6F1E7)
+    val line = Color(0x2E1A2133)
+    val star = Color(0x591A2133)
+    val slot = Color(0xFFFFFFFF)
+}
 
 /**
  * The board: a 15x15 grid painted in one pass, with the tokens laid over the top so they can be
- * tapped and animated independently.
+ * tapped and animated one by one. Tokens of one colour on one square show as a single token with
+ * a count, and mixed squares fan out so every colour stays visible.
  */
 @Composable
 fun LudoBoardView(
     state: LudoUiState,
     modifier: Modifier = Modifier,
-    onTokenClick: (LudoColor, Int) -> Unit = { _, _ -> }
+    onTokenClick: (LudoColor, Int) -> Unit = { _, _ -> },
 ) {
-    // The board sits in a raised wooden tray, so it reads as a real object on the table.
+    val active = state.currentColor.takeUnless { state.game.isOver }
+    val lastCell = state.lastMove?.let { LudoBoard.cellOf(it.color, it.to) }
     Box(
         modifier = modifier
-            .shadow(22.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(BoardFrameLight, BoardFrameDark)))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.25f), Color.Transparent)), RoundedCornerShape(20.dp))
-            .padding(8.dp)
+            .clip(AppShapes.board)
+            .background(LudoInk.frame)
+            .padding(4.dp),
     ) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .shadow(4.dp, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(LudoBoardCream)
-            .testTag("ludo_board")
-    ) {
-        val boardSize = minOf(maxWidth, maxHeight)
-        val cell: Dp = boardSize / LudoBoard.GRID
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(AppShapes.board)
+                .background(LudoInk.paper)
+                .testTag("ludo_board"),
+        ) {
+            val cell: Dp = minOf(maxWidth, maxHeight) / LudoBoard.GRID
+            Canvas(Modifier.fillMaxSize()) { drawBoard(active, lastCell) }
 
-        Canvas(modifier = Modifier.fillMaxSize()) { drawBoard() }
+            val reduced = AppTheme.reducedMotion
+            val placements = tokenPlacements(state)
+            val anyMovable = placements.any { it.movable }
+            // One gentle pulse for every token that can move. It only runs while a choice is open
+            // and never when motion is reduced, so an idle board does not redraw.
+            val pulse = if (anyMovable && !reduced) {
+                val value by rememberInfiniteTransition(label = "tokenPulse").animateFloat(
+                    initialValue = 1f,
+                    targetValue = 1.08f,
+                    animationSpec = infiniteRepeatable(tween(600, easing = LinearEasing), RepeatMode.Reverse),
+                    label = "tokenPulseScale",
+                )
+                value
+            } else {
+                1f
+            }
 
-        val placements = tokenPlacements(state)
-
-        // One shared pulse drives every highlighted token. It only exists while a token can be
-        // moved, so an idle board is not redrawn sixty times a second.
-        val anyMovable = placements.any { state.isMovable(it.token.color, it.token.index) }
-        val pulse = if (anyMovable) {
-            val value by rememberInfiniteTransition(label = "tokenPulse").animateFloat(
-                initialValue = 1f,
-                targetValue = 1.16f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 620, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "tokenPulseScale"
-            )
-            value
-        } else {
-            1f
+            placements.forEach { placement ->
+                BoardToken(
+                    placement = placement,
+                    cell = cell,
+                    pulse = if (placement.movable) pulse else 1f,
+                    reduced = reduced,
+                    onClick = { onTokenClick(placement.token.color, placement.token.index) },
+                )
+            }
         }
-
-        placements.forEach { placement ->
-            LudoTokenView(
-                token = placement.token,
-                point = placement.point,
-                cell = cell,
-                isMovable = state.isMovable(placement.token.color, placement.token.index),
-                isLastMoved = state.lastMove?.let {
-                    it.color == placement.token.color && it.token.index == placement.token.index
-                } ?: false,
-                pulse = pulse,
-                onClick = { onTokenClick(placement.token.color, placement.token.index) }
-            )
-        }
-    }
     }
 }
 
-private data class TokenPlacement(val token: LudoToken, val point: BoardPoint)
+/** One drawn token, standing for [stack] tokens of its colour on the same spot. */
+internal data class TokenPlacement(
+    val token: LudoToken,
+    val point: BoardPoint,
+    val stack: Int,
+    val scale: Float,
+    val movable: Boolean,
+)
 
-/** Works out where each token is drawn, fanning out any that share a square. */
-private fun tokenPlacements(state: LudoUiState): List<TokenPlacement> {
-    val raw = state.game.allTokens.map { token ->
-        token to LudoBoard.pointOf(token.color, token.index, token.progress)
-    }
-    val groups = raw.groupBy { (_, point) -> point.row to point.col }
+/** Works out where each token is drawn, merging same-colour stacks and fanning out mixed squares. */
+internal fun tokenPlacements(state: LudoUiState): List<TokenPlacement> {
+    val byPoint = state.game.allTokens
+        .map { it to LudoBoard.pointOf(it.color, it.index, it.progress) }
+        .groupBy({ it.second.row to it.second.col }, { it.first })
 
-    return raw.map { (token, point) ->
-        val group = groups.getValue(point.row to point.col)
-        if (group.size <= 1) {
-            TokenPlacement(token, point)
-        } else {
-            val position = group.indexOfFirst { it.first == token }
-            val angle = (2.0 * Math.PI * position / group.size) - Math.PI / 2
-            val radius = 0.20f
-            TokenPlacement(
-                token = token,
-                point = BoardPoint(
-                    row = point.row + (radius * sin(angle)).toFloat(),
-                    col = point.col + (radius * cos(angle)).toFloat()
+    return byPoint.flatMap { (key, tokens) ->
+        val point = BoardPoint(key.first, key.second)
+        val colours = tokens.groupBy { it.color }
+        val fanned = colours.size > 1
+        colours.values.mapIndexed { position, group ->
+            // The token a tap moves: a movable one if the stack has one, so the tap always counts.
+            val shown = group.firstOrNull { state.isMovable(it.color, it.index) } ?: group.first()
+            val spot = if (!fanned) {
+                point
+            } else {
+                val angle = 2.0 * Math.PI * position / colours.size - Math.PI / 4
+                BoardPoint(
+                    row = point.row + (0.22f * sin(angle)).toFloat(),
+                    col = point.col + (0.22f * cos(angle)).toFloat(),
                 )
+            }
+            TokenPlacement(
+                token = shown,
+                point = spot,
+                stack = group.size,
+                scale = if (fanned) 0.62f else 0.86f,
+                movable = state.isMovable(shown.color, shown.index),
             )
         }
     }
 }
 
 @Composable
-private fun LudoTokenView(
-    token: LudoToken,
-    point: BoardPoint,
+private fun BoardToken(
+    placement: TokenPlacement,
     cell: Dp,
-    isMovable: Boolean,
-    isLastMoved: Boolean,
     pulse: Float,
-    onClick: () -> Unit
+    reduced: Boolean,
+    onClick: () -> Unit,
 ) {
-    val diameter = cell * 0.80f
-    // Tokens glide between squares instead of jumping.
-    val x by animateFloatAsState(
-        targetValue = point.col,
-        animationSpec = spring(),
-        label = "tokenX"
-    )
-    val y by animateFloatAsState(
-        targetValue = point.row,
-        animationSpec = spring(),
-        label = "tokenY"
-    )
+    val token = placement.token
+    val diameter = cell * placement.scale
+    // Tokens glide to their new square; with reduced motion they jump straight there.
+    val spec = if (reduced) snap<Float>() else tween<Float>(Motion.PIECE)
+    val x by animateFloatAsState(placement.point.col, spec, label = "tokenX")
+    val y by animateFloatAsState(placement.point.row, spec, label = "tokenY")
 
-    Box(
+    val spoken = buildString {
+        append("${token.color.displayName} token")
+        if (placement.stack > 1) append(", ${placement.stack} stacked")
+        append(
+            when {
+                token.isInYard -> ", in the yard"
+                token.isHome -> ", home"
+                token.isInHomeColumn -> ", in the home column"
+                token.isSafe -> ", on a safe square"
+                else -> ", on the track"
+            },
+        )
+        if (placement.movable) append(", can move")
+    }
+
+    LudoTokenView(
+        color = token.color,
+        size = diameter,
+        stack = placement.stack,
+        movable = placement.movable,
         modifier = Modifier
             .offset(x = cell * x - diameter / 2, y = cell * y - diameter / 2)
-            .size(diameter)
-            .scale(if (isMovable) pulse else 1f)
-            .shadow(if (isMovable) 8.dp else 4.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(CircleShape)
-            // A domed token: lit from the top left, falling into shadow at the far edge.
-            .drawBehind {
-                val brand = token.color.brand
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(lerp(brand, Color.White, 0.5f), brand, lerp(brand, Color.Black, 0.4f)),
-                        center = Offset(size.width * 0.35f, size.height * 0.3f),
-                        radius = size.width * 0.8f
-                    )
-                )
+            .scale(pulse)
+            .clickable(enabled = placement.movable, onClickLabel = "Move this token") { onClick() }
+            .semantics {
+                contentDescription = spoken
+                if (placement.movable) role = Role.Button
             }
-            .border(
-                width = if (isMovable || isLastMoved) 2.5.dp else 1.5.dp,
-                color = if (isMovable) Color.White else Color.White.copy(alpha = 0.85f),
-                shape = CircleShape
-            )
-            .clickable(enabled = isMovable) { onClick() }
             .testTag("token_${token.color.name.lowercase()}_${token.index}"),
-        contentAlignment = Alignment.Center
-    ) {
-        // A glossy highlight, set slightly off centre like light on a real token.
-        Box(
-            modifier = Modifier
-                .offset(x = -diameter * 0.12f, y = -diameter * 0.14f)
-                .size(diameter * 0.26f)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.75f))
-        )
-    }
+    )
 }
 
 // region Board painting
 
-private fun DrawScope.drawBoard() {
+private fun DrawScope.drawBoard(active: LudoColor?, lastCell: Cell?) {
     val cell = size.minDimension / LudoBoard.GRID
-    val border = cell * 0.06f
+    val line = cell * 0.04f
 
-    LudoColor.entries.forEach { color -> drawYard(color, cell) }
+    LudoColor.entries.forEach { drawYard(it, cell, isActive = it == active) }
     LudoBoard.track.forEachIndexed { index, position ->
-        val fill = LudoColor.entries.firstOrNull { LudoBoard.startIndex(it) == index }
-            ?.brand
-            ?.copy(alpha = 0.85f)
-            ?: LudoPathCell
-        drawCellBox(position.row, position.col, cell, fill, border)
-        if (index in LudoBoard.safeTrackIndices && fill == LudoPathCell) {
-            drawStar(position.row, position.col, cell)
-        }
+        val starter = LudoColor.entries.firstOrNull { LudoBoard.startIndex(it) == index }
+        drawSquare(position, cell, starter?.brand ?: LudoInk.paper, line)
+        if (starter == null && index in LudoBoard.safeTrackIndices) drawStar(position, cell)
     }
     LudoColor.entries.forEach { color ->
-        LudoBoard.homeColumns.getValue(color).forEach { position ->
-            drawCellBox(position.row, position.col, cell, color.brand.copy(alpha = 0.75f), border)
-        }
+        LudoBoard.homeColumns.getValue(color).forEach { drawSquare(it, cell, color.brand.copy(alpha = 0.55f), line) }
     }
-    drawCentre(cell, border)
+    if (lastCell != null) {
+        drawRect(BoardOverlay.lastMove, topLeft = Offset(lastCell.col * cell, lastCell.row * cell), size = Size(cell, cell))
+    }
+    drawCentre(cell, line)
 }
 
-private fun DrawScope.drawCellBox(
-    row: Int,
-    col: Int,
-    cell: Float,
-    fill: Color,
-    border: Float
-) {
-    val topLeft = Offset(col * cell, row * cell)
-    val boxSize = Size(cell, cell)
-    drawRect(color = fill, topLeft = topLeft, size = boxSize)
-    // A soft sheen on the upper half gives each square a slight bevel.
-    drawRect(
-        brush = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
-            startY = topLeft.y,
-            endY = topLeft.y + cell * 0.6f
-        ),
-        topLeft = topLeft,
-        size = boxSize
-    )
-    drawRect(
-        color = LudoPathBorder,
-        topLeft = topLeft,
-        size = boxSize,
-        style = Stroke(width = border)
-    )
+private fun DrawScope.drawSquare(at: Cell, cell: Float, fill: Color, line: Float) {
+    val topLeft = Offset(at.col * cell, at.row * cell)
+    drawRect(fill, topLeft = topLeft, size = Size(cell, cell))
+    drawRect(LudoInk.line, topLeft = topLeft, size = Size(cell, cell), style = Stroke(line))
 }
 
-private fun DrawScope.drawYard(color: LudoColor, cell: Float) {
+private fun DrawScope.drawYard(color: LudoColor, cell: Float, isActive: Boolean) {
     val origin = LudoBoard.yardOrigins.getValue(color)
-    val top = origin.row * cell
-    val left = origin.col * cell
-
+    val topLeft = Offset(origin.col * cell, origin.row * cell)
+    val inset = cell * 0.25f
     drawRoundRect(
-        color = color.brand,
-        topLeft = Offset(left, top),
-        size = Size(cell * 6, cell * 6),
-        cornerRadius = CornerRadius(cell * 0.5f, cell * 0.5f)
+        color.brand,
+        topLeft = topLeft + Offset(inset, inset),
+        size = Size(cell * 6 - inset * 2, cell * 6 - inset * 2),
+        cornerRadius = CornerRadius(cell * 0.6f),
     )
     drawRoundRect(
-        color = LudoPathCell,
-        topLeft = Offset(left + cell, top + cell),
+        LudoInk.paper,
+        topLeft = topLeft + Offset(cell, cell),
         size = Size(cell * 4, cell * 4),
-        cornerRadius = CornerRadius(cell * 0.4f, cell * 0.4f)
+        cornerRadius = CornerRadius(cell * 0.45f),
     )
     LudoBoard.yardSlots(color).forEach { slot ->
-        drawCircle(
-            color = color.brand.copy(alpha = 0.28f),
-            radius = cell * 0.44f,
-            center = Offset(slot.col * cell, slot.row * cell)
+        val centre = Offset(slot.col * cell, slot.row * cell)
+        drawCircle(LudoInk.slot, radius = cell * 0.46f, center = centre)
+        drawCircle(color.brand.copy(alpha = 0.45f), radius = cell * 0.46f, center = centre, style = Stroke(cell * 0.06f))
+    }
+    // The seat on turn gets a dark ring round its yard, so the turn shows on the board as well.
+    if (isActive) {
+        drawRoundRect(
+            LudoInk.frame,
+            topLeft = topLeft + Offset(inset / 2, inset / 2),
+            size = Size(cell * 6 - inset, cell * 6 - inset),
+            cornerRadius = CornerRadius(cell * 0.7f),
+            style = Stroke(cell * 0.12f),
         )
     }
 }
 
-/** The four triangles that make up the centre, each pointing at its own home column. */
-private fun DrawScope.drawCentre(cell: Float, border: Float) {
+/** The four triangles at the centre, each pointing at its own home column. */
+private fun DrawScope.drawCentre(cell: Float, line: Float) {
     val left = 6 * cell
     val top = 6 * cell
     val right = 9 * cell
     val bottom = 9 * cell
     val middle = Offset(7.5f * cell, 7.5f * cell)
-
     val corners = mapOf(
         LudoColor.RED to listOf(Offset(left, top), Offset(left, bottom)),
         LudoColor.GREEN to listOf(Offset(left, top), Offset(right, top)),
         LudoColor.YELLOW to listOf(Offset(right, top), Offset(right, bottom)),
-        LudoColor.BLUE to listOf(Offset(left, bottom), Offset(right, bottom))
+        LudoColor.BLUE to listOf(Offset(left, bottom), Offset(right, bottom)),
     )
-
     corners.forEach { (color, edge) ->
         val path = Path().apply {
             moveTo(middle.x, middle.y)
@@ -333,21 +291,15 @@ private fun DrawScope.drawCentre(cell: Float, border: Float) {
             lineTo(edge[1].x, edge[1].y)
             close()
         }
-        drawPath(path = path, color = color.brand)
+        drawPath(path, color.brand)
+        drawPath(path, LudoInk.line, style = Stroke(line))
     }
-
-    drawRect(
-        color = LudoPathBorder,
-        topLeft = Offset(left, top),
-        size = Size(cell * 3, cell * 3),
-        style = Stroke(width = border)
-    )
 }
 
-private fun DrawScope.drawStar(row: Int, col: Int, cell: Float) {
-    val centre = Offset((col + 0.5f) * cell, (row + 0.5f) * cell)
-    val outer = cell * 0.36f
-    val inner = cell * 0.15f
+private fun DrawScope.drawStar(at: Cell, cell: Float) {
+    val centre = Offset((at.col + 0.5f) * cell, (at.row + 0.5f) * cell)
+    val outer = cell * 0.32f
+    val inner = cell * 0.13f
     val path = Path()
     for (point in 0 until 10) {
         val radius = if (point % 2 == 0) outer else inner
@@ -357,7 +309,7 @@ private fun DrawScope.drawStar(row: Int, col: Int, cell: Float) {
         if (point == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
-    drawPath(path = path, color = LudoStarTint)
+    drawPath(path, LudoInk.star)
 }
 
 // endregion

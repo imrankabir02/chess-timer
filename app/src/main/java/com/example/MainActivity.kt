@@ -88,11 +88,13 @@ class MainActivity : ComponentActivity() {
 
           AppScreen.LUDO -> {
             val ludoViewModel: LudoViewModel = viewModel()
-            LudoGameScreen(
-                viewModel = ludoViewModel,
-                modifier = Modifier.fillMaxSize(),
-                onExit = { screen = AppScreen.HOME }
-            )
+            AppTheme(darkTheme = isSystemInDarkTheme()) {
+                LudoGameScreen(
+                    viewModel = ludoViewModel,
+                    modifier = Modifier.fillMaxSize(),
+                    onExit = { screen = AppScreen.HOME }
+                )
+            }
           }
 
           AppScreen.CLOCK -> {

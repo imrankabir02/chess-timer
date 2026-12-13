@@ -197,7 +197,7 @@ fun LudoGallery() = GalleryPage {
     }
     Caption("Seat panels")
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        LudoSeatPanel(LudoColor.RED, "Kabir", "1/4 home", isActive = true, modifier = Modifier.weight(1f)) {
+        LudoSeatPanel(LudoColor.RED, "Kabir", "Tap the die", isActive = true, modifier = Modifier.weight(1f)) {
             LudoDie(6, rolling = false, onRoll = {}, size = 44.dp, rim = Color(0xFFF2D46B))
         }
         LudoSeatPanel(LudoColor.GREEN, "Computer", "Waiting", isActive = false, isComputer = true, modifier = Modifier.weight(1f))
