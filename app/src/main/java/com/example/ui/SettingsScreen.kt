@@ -3,6 +3,8 @@ package com.example.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -172,7 +177,7 @@ private fun Label(text: String) {
     Text(text, style = AppTheme.type.label, color = AppTheme.colors.muted)
 }
 
-/** Three board swatches side by side; the chosen one gets a blue frame and a "Selected" line. */
+/** Three board swatches side by side; the chosen one gets a thicker blue frame and a check mark. */
 @Composable
 private fun BoardThemePicker(selected: BoardTheme, onSelect: (BoardTheme) -> Unit) {
     val c = AppTheme.colors
@@ -206,12 +211,12 @@ private fun BoardThemePicker(selected: BoardTheme, onSelect: (BoardTheme) -> Uni
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
-                        if (isSelected) "Selected" else " ",
-                        style = AppTheme.type.caption,
-                        color = c.blueText,
-                        maxLines = 1,
-                    )
+                    // A check mark, not only the blue frame, shows the choice.
+                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        if (isSelected) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = c.blueText, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
         }

@@ -196,8 +196,12 @@ class SettingsAndPolishTest {
             }
         }
         compose.mainClock.advanceTimeByFrame()
-        game = after
-        compose.mainClock.advanceTimeBy(100)
+        compose.runOnUiThread {
+            game = after
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeBy(84)
         compose.onNodeWithTag("board").captureRoboImage(filePath = "build/screenshots/phase4/$name.png")
         compose.mainClock.advanceTimeBy(400)
         compose.onNodeWithTag("square_e4").performClick()
