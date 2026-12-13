@@ -57,7 +57,7 @@ import com.example.ui.theme.style
 /**
  * A Ludo token: a glossy disc in the seat colour with a white shape mark (circle, triangle, square,
  * diamond), so colour-blind players can still tell seats apart. A stack shows one token with a
- * count badge. [movable] adds a white ring so the player sees which tokens can move.
+ * count badge. [movable] adds a white ring edged in dark ink so the player sees which tokens can move on any square.
  */
 @Composable
 fun LudoTokenView(
@@ -83,7 +83,11 @@ fun LudoTokenView(
             drawCircle(darken(style.color, 0.45f), radius = r * 0.88f, center = centre, style = Stroke(r * 0.08f))
             drawMark(style.shape, centre, r * 0.36f, markInk(style.color))
             drawCircle(Color.White.copy(alpha = 0.35f), radius = r * 0.18f, center = centre - Offset(r * 0.38f, r * 0.42f))
-            if (movable) drawCircle(Color.White, radius = r * 0.98f, center = centre, style = Stroke(r * 0.10f))
+            if (movable) {
+                // A dark ring with a white core, so it reads on white yard slots and coloured squares.
+                drawCircle(Color(0xFF0F1420), radius = r * 1.06f, center = centre, style = Stroke(r * 0.20f))
+                drawCircle(Color.White, radius = r * 1.06f, center = centre, style = Stroke(r * 0.10f))
+            }
         }
         if (stack > 1) {
             // The count scales with the token, so it stays readable on a small fanned-out token too.

@@ -1,5 +1,9 @@
 package com.example.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,17 +13,23 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.example.chess.Move
@@ -41,6 +52,7 @@ import com.example.ui.theme.AppShapes
 import com.example.ui.theme.AppTheme
 import com.example.ui.theme.BoardOverlay
 import com.example.ui.theme.BoardTheme
+import com.example.ui.theme.Motion
 
 /**
  * An 8x8 board in the current board theme, with original vector pieces. Squares are addressed with
@@ -65,6 +77,28 @@ fun ChessBoard(
     theme: BoardTheme = AppTheme.board,
     onSquareClick: (Int) -> Unit = {}
 ) {
+    // A new move slides its piece from the old square (200ms) while a captured piece fades. Undo,
+    // a restored game and reduced motion jump straight to the new position.
+    val reduced = AppTheme.reducedMotion
+    val shown = remember { ShownPosition() }
+    val before = shown.position
+    val slide = remember(lastMove) {
+        val forward = lastMove != null && before != null && before !== position &&
+            before.pieceAt(lastMove.from) == lastMove.piece && position.pieceAt(lastMove.from) == null
+        MoveSlide(
+            move = if (forward) lastMove else null,
+            captured = if (forward && lastMove != null) before?.pieceAt(lastMove.to) else null,
+            progress = Animatable(if (forward && !reduced) 0f else 1f),
+        )
+    }
+    SideEffect { shown.position = position }
+    LaunchedEffect(slide) {
+        if (slide.progress.value < 1f) {
+            slide.progress.animateTo(1f, tween(Motion.PIECE, easing = FastOutSlowInEasing))
+        }
+    }
+    val sliding = slide.move != null && slide.progress.value < 1f
+
     BoxWithConstraints(
         modifier = modifier
             .graphicsLayer {
@@ -122,13 +156,68 @@ fun ChessBoard(
                                 fileLabel = if (row == 7) "${'a' + file}" else null,
                                 enabled = enabled,
                                 tilt = tilt,
+                                hidePiece = sliding && square == slide.move?.to,
                                 onClick = { onSquareClick(square) }
                             )
                         }
                     }
                 }
             }
+
+            val move = slide.move
+            if (sliding && move != null) {
+                val fromX = displayColumn(move.from, flipped) * cellSize
+                val fromY = displayRow(move.from, flipped) * cellSize
+                val toX = displayColumn(move.to, flipped) * cellSize
+                val toY = displayRow(move.to, flipped) * cellSize
+                slide.captured?.let { gone ->
+                    SlidingPiece(gone, cellSize, tilt, Modifier.offset(toX, toY).alpha(1f - slide.progress.value))
+                }
+                val moving = position.pieceAt(move.to) ?: move.piece
+                SlidingPiece(
+                    piece = moving,
+                    size = cellSize,
+                    tilt = tilt,
+                    modifier = Modifier.offset {
+                        val p = slide.progress.value
+                        IntOffset(
+                            (fromX + (toX - fromX) * p).roundToPx(),
+                            (fromY + (toY - fromY) * p).roundToPx(),
+                        )
+                    },
+                )
+            }
         }
+    }
+}
+
+/** The position drawn last time, kept outside the snapshot so reading it never recomposes. */
+private class ShownPosition {
+    var position: Position? = null
+}
+
+private class MoveSlide(val move: Move?, val captured: Piece?, val progress: Animatable<Float, AnimationVector1D>)
+
+private fun displayColumn(square: Int, flipped: Boolean): Int =
+    if (flipped) 7 - Square.file(square) else Square.file(square)
+
+private fun displayRow(square: Int, flipped: Boolean): Int =
+    if (flipped) Square.rank(square) else 7 - Square.rank(square)
+
+/** A piece drawn above the squares while it travels; it ignores taps and TalkBack (the square speaks). */
+@Composable
+private fun SlidingPiece(piece: Piece, size: Dp, tilt: Float, modifier: Modifier) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        ChessPieceIcon(
+            type = piece.type,
+            color = piece.color,
+            size = size * 0.86f,
+            modifier = Modifier.graphicsLayer {
+                rotationX = -tilt
+                cameraDistance = 18f * density
+                transformOrigin = TransformOrigin(0.5f, 0.85f)
+            }
+        )
     }
 }
 
@@ -147,11 +236,13 @@ private fun BoardSquare(
     fileLabel: String?,
     enabled: Boolean,
     tilt: Float,
+    hidePiece: Boolean,
     onClick: () -> Unit
 ) {
     val isLight = Square.isLight(square)
-    // Coordinates use the other square colour, so they read on both.
-    val labelColor = if (isLight) theme.dark else theme.light
+    // Coordinates: the frame colour on light squares and near-black on dark ones, both at least
+    // 4.5:1 on every board theme.
+    val labelColor = if (isLight) theme.frame else CoordinateInkOnDark
     val description = buildString {
         append(Square.name(square))
         if (piece != null) {
@@ -207,7 +298,7 @@ private fun BoardSquare(
             )
         }
 
-        if (piece != null) {
+        if (piece != null && !hidePiece) {
             ChessPieceIcon(
                 type = piece.type,
                 color = piece.color,
@@ -240,3 +331,5 @@ private fun BoardSquare(
         }
     }
 }
+
+private val CoordinateInkOnDark = Color(0xFF0F1420)
